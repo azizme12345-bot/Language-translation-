@@ -28,7 +28,14 @@ const STATIC_ALLOWED_ORIGINS = new Set<string>([
   'http://127.0.0.1:3000',
 ]);
 
-for (const envVal of [process.env.APP_URL, process.env.ALLOWED_ORIGIN]) {
+for (const envVal of [
+  process.env.APP_URL,
+  process.env.ALLOWED_ORIGIN,
+  process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : undefined,
+  process.env.VERCEL_PROJECT_PRODUCTION_URL
+    ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
+    : undefined,
+]) {
   if (envVal) {
     for (const item of envVal.split(',')) {
       const trimmed = item.trim().replace(/\/+$/, '');
@@ -691,4 +698,9 @@ async function startServer() {
   listen(PORT);
 }
 
-startServer();
+if (!process.env.VERCEL) {
+  startServer();
+}
+
+export default app;
+

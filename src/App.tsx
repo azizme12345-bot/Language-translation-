@@ -222,15 +222,31 @@ const UI_COPY: Record<string, {
   },
 };
 
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '');
+
+function apiUrl(path: string): string {
+  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+  return API_BASE_URL ? `${API_BASE_URL}${normalizedPath}` : normalizedPath;
+}
+
 async function parseSafeJson(res: Response): Promise<any> {
-  const text = await res.text();
-  if (!text || !text.trim()) {
-    throw new Error('Backend returned an empty response. Please verify that your backend worker or API server is configured.');
+  const contentType = (res.headers.get('content-type') || '').toLowerCase();
+  if (!contentType.includes('application/json')) {
+    await res.text().catch(() => '');
+    if (res.status === 404) {
+      throw new Error('API server endpoint not reached (404). Please check server deployment.');
+    }
+    throw new Error(
+      `API server endpoint returned an unexpected response (${res.status}). Please check server deployment.`
+    );
   }
+
   try {
-    return JSON.parse(text);
+    return await res.json();
   } catch {
-    throw new Error(`Server returned non-JSON response (${res.status}): ${text.slice(0, 120)}`);
+    throw new Error(
+      `API server returned invalid JSON (${res.status}). Please check server deployment.`
+    );
   }
 }
 
@@ -550,7 +566,7 @@ export default function App() {
         reader.onload = async () => {
           try {
             const base64Audio = reader.result as string;
-            const res = await fetch('/api/transcribe', {
+            const res = await fetch(apiUrl('/api/transcribe'), {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
@@ -653,7 +669,7 @@ export default function App() {
 
     try {
       const selectedModel = MODEL_OPTIONS[selectedModelIndex]?.id || 'gemini-2.5-flash-lite';
-      const res = await fetch('/api/translate', {
+      const res = await fetch(apiUrl('/api/translate'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -702,7 +718,7 @@ export default function App() {
         setIsTranslating(true);
 
         const selectedModel = MODEL_OPTIONS[selectedModelIndex]?.id || 'gemini-2.5-flash-lite';
-        const res = await fetch('/api/analyze-image', {
+        const res = await fetch(apiUrl('/api/analyze-image'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -807,7 +823,7 @@ export default function App() {
     setStatusText(`Generating voice audio in ${toLang}…`);
 
     try {
-      const res = await fetch('/api/tts', {
+      const res = await fetch(apiUrl('/api/tts'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
