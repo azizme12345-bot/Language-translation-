@@ -7,11 +7,13 @@ import React, { useState, useEffect, useRef } from 'react';
 import {
   ArrowLeftRight,
   Camera,
+  ChevronDown,
   ClipboardPaste,
   Copy,
   FileText,
   Image as ImageIcon,
   Languages,
+  Mail,
   Menu,
   Mic,
   Moon,
@@ -21,6 +23,11 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
+import {
+  INFO_PAGE_CONTENT,
+  PageContentData,
+  TOOL_PAGE_CONTENT,
+} from './pageContent';
 
 const LANGUAGE_SPEECH_MAP: Record<string, string> = {
   English: 'en-US',
@@ -253,6 +260,12 @@ export default function App() {
     }
   });
 
+  const [openFaqIndex, setOpenFaqIndex] = useState<number | null>(null);
+  const [contactTopic, setContactTopic] = useState('Bug Report');
+  const [contactDevice, setContactDevice] = useState('');
+  const [contactMessage, setContactMessage] = useState('');
+  const [contactNotice, setContactNotice] = useState('');
+
   const sourceTextareaRef = useRef<HTMLTextAreaElement>(null);
   const imageFileInputRef = useRef<HTMLInputElement>(null);
   const anyFileInputRef = useRef<HTMLInputElement>(null);
@@ -273,6 +286,7 @@ export default function App() {
     const normalized = normalizeRoute(path);
     window.history.pushState({}, '', normalized);
     setCurrentRoute(normalized);
+    setOpenFaqIndex(null);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -333,35 +347,41 @@ export default function App() {
   useEffect(() => {
     const handlePopState = () => {
       setCurrentRoute(normalizeRoute(window.location.pathname));
+      setOpenFaqIndex(null);
     };
     window.addEventListener('popstate', handlePopState);
 
     const path = currentRoute;
-    const titleEl = document.querySelector('title');
     const descEl = document.querySelector('meta[name="description"]');
+    const ogTitleEl = document.querySelector('meta[property="og:title"]');
+    const ogDescEl = document.querySelector('meta[property="og:description"]');
 
-    if (path.includes('urdu-to-english')) {
+    let pageMeta: PageContentData = TOOL_PAGE_CONTENT['/'];
+
+    if (path === '/urdu-to-english' || path.includes('urdu-to-english')) {
       setFromLang('Urdu');
       setToLang('English');
-      if (titleEl) titleEl.textContent = 'Urdu to English Translator · Free Online Translation';
-      if (descEl) descEl.setAttribute('content', 'Free online Urdu to English translator. Translate Urdu text, speech, camera and files instantly with accurate AI translation.');
-    } else if (path.includes('english-to-urdu')) {
+      pageMeta = TOOL_PAGE_CONTENT['/urdu-to-english'];
+    } else if (path === '/arabic-to-urdu' || path.includes('arabic-to-urdu')) {
+      setFromLang('Arabic');
+      setToLang('Urdu');
+      pageMeta = TOOL_PAGE_CONTENT['/arabic-to-urdu'];
+    } else if (path === '/english-to-urdu' || path.includes('english-to-urdu')) {
       setFromLang('English');
       setToLang('Urdu');
-      if (titleEl) titleEl.textContent = 'English to Urdu Translator · Free Online Translation';
-      if (descEl) descEl.setAttribute('content', 'Free online English to Urdu translator. Translate English text, speech, camera and files instantly with accurate AI translation.');
-    } else if (path === '/about') {
-      if (titleEl) titleEl.textContent = 'About Us — English to Urdu Translator';
-    } else if (path === '/contact') {
-      if (titleEl) titleEl.textContent = 'Contact Us — English to Urdu Translator';
-    } else if (path === '/privacy-policy') {
-      if (titleEl) titleEl.textContent = 'Privacy Policy — English to Urdu Translator';
-    } else if (path === '/terms') {
-      if (titleEl) titleEl.textContent = 'Terms of Service — English to Urdu Translator';
+      pageMeta = TOOL_PAGE_CONTENT['/'];
+    } else if (path === '/about' || path === '/contact' || path === '/privacy-policy' || path === '/terms') {
+      pageMeta = INFO_PAGE_CONTENT[path];
     } else {
-      if (titleEl) titleEl.textContent = 'English to Urdu Translator';
-      if (descEl) descEl.setAttribute('content', 'Free online English and Urdu translator. Translate by typing, speaking, camera or file upload, and listen to the translation.');
+      setFromLang('English');
+      setToLang('Urdu');
+      pageMeta = TOOL_PAGE_CONTENT['/'];
     }
+
+    document.title = pageMeta.metaTitle;
+    if (descEl) descEl.setAttribute('content', pageMeta.metaDescription);
+    if (ogTitleEl) ogTitleEl.setAttribute('content', pageMeta.metaTitle);
+    if (ogDescEl) ogDescEl.setAttribute('content', pageMeta.metaDescription);
 
     return () => window.removeEventListener('popstate', handlePopState);
   }, [currentRoute]);
@@ -975,10 +995,94 @@ export default function App() {
   };
 
   const t = UI_COPY[appLanguage] || UI_COPY.English;
-  const isInfoPage = ['/about', '/contact', '/privacy-policy', '/terms'].includes(currentRoute);
-  const isHomeRoute = !isInfoPage;
+  const isInfoPage =
+    currentRoute === '/about' ||
+    currentRoute === '/contact' ||
+    currentRoute === '/privacy-policy' ||
+    currentRoute === '/terms';
+
+  const activeToolRoute: '/' | '/urdu-to-english' | '/arabic-to-urdu' =
+    currentRoute === '/urdu-to-english'
+      ? '/urdu-to-english'
+      : currentRoute === '/arabic-to-urdu'
+        ? '/arabic-to-urdu'
+        : '/';
+
+  const activePageContent: PageContentData = isInfoPage
+    ? INFO_PAGE_CONTENT[currentRoute as '/about' | '/contact' | '/privacy-policy' | '/terms']
+    : TOOL_PAGE_CONTENT[activeToolRoute];
+
+  const toolHeadingText =
+    activeToolRoute === '/' ? t.workspaceTitle : activePageContent.title;
+
   const isPlaceholderResult = !resultText || resultText === DEFAULT_RESULT_PLACEHOLDER;
   const displayedResultText = isPlaceholderResult ? t.resultPlaceholder : resultText;
+
+  const handleContactSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!contactMessage.trim()) {
+      setContactNotice('Please enter your question or feedback before opening your email client.');
+      return;
+    }
+    const subject = encodeURIComponent(`[Language Translator] ${contactTopic}`);
+    const body = encodeURIComponent(
+      `Topic: ${contactTopic}\nDevice / Browser: ${contactDevice.trim() || 'Not specified'}\n\nMessage:\n${contactMessage.trim()}`
+    );
+    window.location.href = `mailto:Azizme12345@gmail.com?subject=${subject}&body=${body}`;
+    setContactNotice('Prepared your support email for Azizme12345@gmail.com in your default mail app.');
+  };
+
+  const renderGuideStack = (content: PageContentData, showIntroCard: boolean) => (
+    <div className="guide-stack">
+      {showIntroCard && (
+        <article className="guide-card">
+          <h2>About This Translator</h2>
+          <p>{content.intro}</p>
+        </article>
+      )}
+
+      {content.sections.map((section) => (
+        <article className="guide-card" key={section.heading}>
+          <h2>{section.heading}</h2>
+          {section.paragraphs.map((para, pIdx) => (
+            <p key={pIdx}>{para}</p>
+          ))}
+          {section.bullets && section.bullets.length > 0 && (
+            <ul className="guide-list">
+              {section.bullets.map((bullet, bIdx) => (
+                <li key={bIdx}>{bullet}</li>
+              ))}
+            </ul>
+          )}
+        </article>
+      ))}
+
+      {content.faqs.length > 0 && (
+        <section className="guide-card" aria-label="Frequently Asked Questions">
+          <h2>Frequently Asked Questions</h2>
+          <div className="faq-list">
+            {content.faqs.map((faq, idx) => {
+              const isOpen = openFaqIndex === idx;
+              return (
+                <div className={`faq-item${isOpen ? ' open' : ''}`} key={faq.question}>
+                  <button
+                    type="button"
+                    className="faq-trigger"
+                    aria-expanded={isOpen}
+                    onClick={() => setOpenFaqIndex(isOpen ? null : idx)}
+                  >
+                    <span>{faq.question}</span>
+                    <ChevronDown size={18} className="faq-chevron" aria-hidden="true" />
+                  </button>
+                  {isOpen && <div className="faq-answer">{faq.answer}</div>}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+    </div>
+  );
 
   return (
     <>
@@ -1001,13 +1105,33 @@ export default function App() {
           <nav className="webnav" aria-label="Main navigation">
             <a
               href="/"
-              className={isHomeRoute ? 'active' : undefined}
+              className={currentRoute === '/' || currentRoute === '/english-to-urdu' ? 'active' : undefined}
               onClick={(e) => {
                 e.preventDefault();
                 navigate('/');
               }}
             >
               {t.home}
+            </a>
+            <a
+              href="/urdu-to-english"
+              className={currentRoute === '/urdu-to-english' ? 'active' : undefined}
+              onClick={(e) => {
+                e.preventDefault();
+                navigate('/urdu-to-english');
+              }}
+            >
+              Urdu to English
+            </a>
+            <a
+              href="/arabic-to-urdu"
+              className={currentRoute === '/arabic-to-urdu' ? 'active' : undefined}
+              onClick={(e) => {
+                e.preventDefault();
+                navigate('/arabic-to-urdu');
+              }}
+            >
+              Arabic to Urdu
             </a>
             <a
               href="/about"
@@ -1047,7 +1171,7 @@ export default function App() {
                 navigate('/terms');
               }}
             >
-              {t.terms}
+              Terms
             </a>
           </nav>
           <button
@@ -1063,8 +1187,8 @@ export default function App() {
             className="menu"
             id="menu"
             onClick={() => setDrawerOpen(true)}
-            aria-label="Open settings"
-            title="Settings"
+            aria-label="Open menu and settings"
+            title="Menu & Settings"
           >
             <Menu size={18} strokeWidth={2} />
           </button>
@@ -1073,105 +1197,75 @@ export default function App() {
         <main className="app-main">
           {isInfoPage ? (
             <div className="info-wrap">
-              {currentRoute === '/about' && (
-                <article className="info-article">
-                  <h1>About Us</h1>
-                  <p>
-                    Language Translator is a free online English to Urdu and Urdu to English translation tool designed for clear, everyday communication. You can translate typed or pasted text, spoken words via microphone, camera photos, uploaded images, and plain text files directly in your browser.
-                  </p>
-                  <p>
-                    After translating, you can listen to the result, copy it to your clipboard, or share it instantly across mobile phones, tablets, and desktop computers.
-                  </p>
-                </article>
-              )}
+              <div className="info-hero">
+                <h1>{activePageContent.title}</h1>
+                <p>{activePageContent.intro}</p>
+              </div>
 
-              {currentRoute === '/contact' && (
-                <article className="info-article">
-                  <h1>Contact Us</h1>
-                  <p>
-                    If you have questions, feedback, or encounter an issue while using the translator, please reach out by email.
-                  </p>
-                  <p>
-                    Email:{' '}
-                    <a href="mailto:Azizme12345@gmail.com" className="info-link">
-                      Azizme12345@gmail.com
-                    </a>
-                  </p>
-                  <p>
-                    When reporting an issue, please include your browser, device type, selected languages, and the feature you were using (text, voice, camera, image, file, or audio playback).
-                  </p>
-                </article>
-              )}
+              <div className="guide-stack">
+                {currentRoute === '/contact' && (
+                  <section className="contact-box" aria-label="Direct email and message composer">
+                    <h2>Send Us a Message</h2>
+                    <p className="contact-email-row">
+                      Direct support email:{' '}
+                      <a href="mailto:Azizme12345@gmail.com" className="info-link">
+                        Azizme12345@gmail.com
+                      </a>
+                    </p>
+                    <form className="contact-form" onSubmit={handleContactSubmit}>
+                      <div className="contact-row">
+                        <div className="contact-field">
+                          <label htmlFor="contactTopic">Topic</label>
+                          <select
+                            id="contactTopic"
+                            value={contactTopic}
+                            onChange={(e) => setContactTopic(e.target.value)}
+                          >
+                            <option>Bug Report</option>
+                            <option>Translation Feedback</option>
+                            <option>Feature Request</option>
+                            <option>Privacy or Terms Question</option>
+                          </select>
+                        </div>
+                        <div className="contact-field">
+                          <label htmlFor="contactDevice">Device &amp; Browser (optional)</label>
+                          <input
+                            id="contactDevice"
+                            type="text"
+                            placeholder="e.g. Android Chrome, iPhone Safari"
+                            value={contactDevice}
+                            onChange={(e) => setContactDevice(e.target.value)}
+                          />
+                        </div>
+                      </div>
+                      <div className="contact-field">
+                        <label htmlFor="contactMessage">Message</label>
+                        <textarea
+                          id="contactMessage"
+                          placeholder="Describe your question, feedback, or the feature you were using…"
+                          value={contactMessage}
+                          onChange={(e) => setContactMessage(e.target.value)}
+                        />
+                      </div>
+                      <div>
+                        <button type="submit" className="contact-submit">
+                          <Mail size={16} strokeWidth={2} />
+                          <span>Compose Support Email</span>
+                        </button>
+                      </div>
+                      {contactNotice && (
+                        <div className="status" role="status">
+                          {contactNotice}
+                        </div>
+                      )}
+                    </form>
+                  </section>
+                )}
 
-              {currentRoute === '/terms' && (
-                <article className="info-article">
-                  <h1>Terms of Service</h1>
-                  <p className="info-meta">Last updated: November 12, 2026</p>
-                  <p>
-                    Language Translator is a free online service provided "as is" and "as available" without warranties of any kind.
-                  </p>
-                  <h2>Translation Accuracy and Responsibility</h2>
-                  <p>
-                    Translations, speech transcriptions, image text extractions, and audio outputs are generated automatically and may not be 100% accurate. You are solely responsible for verifying and using any translated content, and this tool should not replace certified human translation for legal, medical, or official matters.
-                  </p>
-                  <h2>Acceptable Use and Availability</h2>
-                  <p>
-                    You agree to use this service only for lawful purposes and not to abuse, overload, or disrupt the platform. We reserve the right to modify, suspend, or discontinue any part of the service at any time without prior notice.
-                  </p>
-                  <h2>Contact</h2>
-                  <p>
-                    Questions about these terms can be sent to{' '}
-                    <a href="mailto:Azizme12345@gmail.com" className="info-link">
-                      Azizme12345@gmail.com
-                    </a>.
-                  </p>
-                </article>
-              )}
+                {renderGuideStack(activePageContent, false)}
+              </div>
 
-              {currentRoute === '/privacy-policy' && (
-                <article className="info-article">
-                  <h1>Privacy Policy</h1>
-                  <p className="info-meta">Last updated: November 12, 2026</p>
-
-                  <h2>Information Processed</h2>
-                  <p>
-                    Text you type or paste, microphone audio, camera photos, and uploaded image or plain text (.txt) files are processed solely to perform your requested translation, transcription, text extraction, or audio playback. Plain text files are read locally in your browser before the text is sent for translation. In your browser, localStorage only stores your theme preference and selected app language.
-                  </p>
-
-                  <h2>How Information Is Used</h2>
-                  <p>
-                    Submitted content is sent to our backend translation endpoints (/api/translate, /api/transcribe, /api/analyze-image, and /api/tts), which use the Google Gemini API to return your translation or audio output. We do not permanently store your submitted text, audio, or images on our servers.
-                  </p>
-
-                  <h2>Third-Party Services and Cookies</h2>
-                  <p>
-                    We use Google Gemini AI for translation and media processing, and Google AdSense to display advertisements. Google and its partners may use cookies to serve ads based on your prior visits to this or other websites. Learn more at{' '}
-                    <a
-                      href="https://policies.google.com/technologies/ads"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="info-link"
-                    >
-                      https://policies.google.com/technologies/ads
-                    </a>. You can opt out of personalized ads via Google Ads Settings or your browser settings.
-                  </p>
-
-                  <h2>Children's Privacy</h2>
-                  <p>
-                    This service is not intended for children under 13 years of age, and we do not knowingly collect personal information from children under 13.
-                  </p>
-
-                  <h2>Changes and Contact</h2>
-                  <p>
-                    We may update this Privacy Policy periodically with a revised date on this page. For privacy questions, contact{' '}
-                    <a href="mailto:Azizme12345@gmail.com" className="info-link">
-                      Azizme12345@gmail.com
-                    </a>.
-                  </p>
-                </article>
-              )}
-
-              <p style={{ marginTop: '28px' }}>
+              <p className="back-home-row">
                 <a
                   href="/"
                   className="info-link"
@@ -1187,7 +1281,7 @@ export default function App() {
           ) : (
             <div className="translator-wrap" id="translator">
               <div className="workspace-head">
-                <h1>{t.workspaceTitle}</h1>
+                <h1>{toolHeadingText}</h1>
               </div>
 
               <div className="translator">
@@ -1538,6 +1632,8 @@ export default function App() {
                     </div>
                   </button>
                 </section>
+
+                {renderGuideStack(activePageContent, true)}
               </div>
             </div>
           )}
@@ -1548,10 +1644,13 @@ export default function App() {
             <strong>Language Translator</strong>
           </div>
           <nav aria-label="Footer navigation" className="footer-nav">
+            <a href="/" onClick={(e) => { e.preventDefault(); navigate('/'); }}>{t.home}</a>
+            <a href="/urdu-to-english" onClick={(e) => { e.preventDefault(); navigate('/urdu-to-english'); }}>Urdu to English</a>
+            <a href="/arabic-to-urdu" onClick={(e) => { e.preventDefault(); navigate('/arabic-to-urdu'); }}>Arabic to Urdu</a>
             <a href="/about" onClick={(e) => { e.preventDefault(); navigate('/about'); }}>{t.about}</a>
             <a href="/contact" onClick={(e) => { e.preventDefault(); navigate('/contact'); }}>{t.contact}</a>
             <a href="/privacy-policy" onClick={(e) => { e.preventDefault(); navigate('/privacy-policy'); }}>{t.privacy}</a>
-            <a href="/terms" onClick={(e) => { e.preventDefault(); navigate('/terms'); }}>{t.terms}</a>
+            <a href="/terms" onClick={(e) => { e.preventDefault(); navigate('/terms'); }}>Terms &amp; Conditions</a>
           </nav>
         </footer>
       </div>
@@ -1577,6 +1676,87 @@ export default function App() {
               <X size={18} strokeWidth={2} />
             </button>
           </div>
+
+          <label className="label">Pages</label>
+          <nav className="drawer-nav" aria-label="Menu navigation">
+            <a
+              href="/"
+              className={currentRoute === '/' || currentRoute === '/english-to-urdu' ? 'active' : undefined}
+              onClick={(e) => {
+                e.preventDefault();
+                setDrawerOpen(false);
+                navigate('/');
+              }}
+            >
+              {t.home}
+            </a>
+            <a
+              href="/urdu-to-english"
+              className={currentRoute === '/urdu-to-english' ? 'active' : undefined}
+              onClick={(e) => {
+                e.preventDefault();
+                setDrawerOpen(false);
+                navigate('/urdu-to-english');
+              }}
+            >
+              Urdu to English
+            </a>
+            <a
+              href="/arabic-to-urdu"
+              className={currentRoute === '/arabic-to-urdu' ? 'active' : undefined}
+              onClick={(e) => {
+                e.preventDefault();
+                setDrawerOpen(false);
+                navigate('/arabic-to-urdu');
+              }}
+            >
+              Arabic to Urdu
+            </a>
+            <a
+              href="/about"
+              className={currentRoute === '/about' ? 'active' : undefined}
+              onClick={(e) => {
+                e.preventDefault();
+                setDrawerOpen(false);
+                navigate('/about');
+              }}
+            >
+              {t.about}
+            </a>
+            <a
+              href="/contact"
+              className={currentRoute === '/contact' ? 'active' : undefined}
+              onClick={(e) => {
+                e.preventDefault();
+                setDrawerOpen(false);
+                navigate('/contact');
+              }}
+            >
+              {t.contact}
+            </a>
+            <a
+              href="/privacy-policy"
+              className={currentRoute === '/privacy-policy' ? 'active' : undefined}
+              onClick={(e) => {
+                e.preventDefault();
+                setDrawerOpen(false);
+                navigate('/privacy-policy');
+              }}
+            >
+              {t.privacy}
+            </a>
+            <a
+              href="/terms"
+              className={currentRoute === '/terms' ? 'active' : undefined}
+              onClick={(e) => {
+                e.preventDefault();
+                setDrawerOpen(false);
+                navigate('/terms');
+              }}
+            >
+              Terms &amp; Conditions
+            </a>
+          </nav>
 
           <label className="label" htmlFor="appLanguage">
             {t.appLanguageLabel}
