@@ -38,21 +38,122 @@ function pcmToWavBase64(pcmBase64, sampleRate = 24000) {
   return btoa(headerBinary + binaryString);
 }
 
-export default {
-  async fetch(request, env, ctx) {
-    const corsHeaders = {
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type, x-gemini-api-key, Authorization',
-    };
+const ALLOWED_MODELS = [
+  'gemini-2.5-flash-lite',
+  'gemini-2.5-flash',
+  'gemini-3-flash-preview',
+];
+const DEFAULT_MODEL = 'gemini-2.5-flash-lite';
+const TRANSCRIBE_MODEL = 'gemini-2.5-flash';
+const TTS_MODEL = 'gemini-2.5-flash-preview-tts';
 
-    if (request.method === 'OPTIONS') {
-      return new Response(null, { status: 200, headers: corsHeaders });
+const RATE_LIMIT_WINDOW_MS = 60 * 1000;
+const RATE_LIMIT_MAX = 60;
+const rateLimitMap = new Map();
+
+function isAllowedOrigin(requestOriginHeader, selfOrigin, envAllowedOrigin) {
+  if (!requestOriginHeader) return false;
+  const normalized = requestOriginHeader.trim().replace(/\/+$/, '');
+
+  const staticAllowed = new Set([
+    selfOrigin.replace(/\/+$/, ''),
+    'https://language-translation.azizme12345.workers.dev',
+    'http://localhost:3000',
+    'http://127.0.0.1:3000',
+  ]);
+
+  if (envAllowedOrigin) {
+    for (const item of envAllowedOrigin.split(',')) {
+      const trimmed = item.trim().replace(/\/+$/, '');
+      if (trimmed) staticAllowed.add(trimmed);
     }
+  }
 
+  if (staticAllowed.has(normalized)) return true;
+
+  try {
+    const parsed = new URL(normalized);
+    if (parsed.protocol === 'https:') {
+      const host = parsed.hostname.toLowerCase();
+      if (host.endsWith('.run.app') || host.endsWith('.vercel.app')) {
+        return true;
+      }
+    }
+  } catch {
+    return false;
+  }
+
+  return false;
+}
+
+function buildCorsHeaders(request, selfOrigin, env) {
+  const originHeader = request.headers.get('Origin');
+  const headers = {
+    Vary: 'Origin',
+  };
+  if (originHeader && isAllowedOrigin(originHeader, selfOrigin, env?.ALLOWED_ORIGIN)) {
+    headers['Access-Control-Allow-Origin'] = originHeader;
+    headers['Access-Control-Allow-Methods'] = 'GET, POST, OPTIONS';
+    headers['Access-Control-Allow-Headers'] = 'Content-Type, Authorization';
+  }
+  return { headers, originHeader };
+}
+
+function checkRateLimit(request) {
+  const now = Date.now();
+  if (rateLimitMap.size > 1000) {
+    for (const [k, entry] of rateLimitMap.entries()) {
+      if (now > entry.resetAt) {
+        rateLimitMap.delete(k);
+      }
+    }
+  }
+
+  const forwarded = request.headers.get('x-forwarded-for');
+  const ip =
+    request.headers.get('cf-connecting-ip') ||
+    (forwarded ? forwarded.split(',')[0].trim() : '') ||
+    'unknown';
+
+  const existing = rateLimitMap.get(ip);
+  if (!existing || now > existing.resetAt) {
+    rateLimitMap.set(ip, { count: 1, resetAt: now + RATE_LIMIT_WINDOW_MS });
+    return { allowed: true, retryAfterSec: 0 };
+  }
+
+  if (existing.count >= RATE_LIMIT_MAX) {
+    const retryAfterSec = Math.max(1, Math.ceil((existing.resetAt - now) / 1000));
+    return { allowed: false, retryAfterSec };
+  }
+
+  existing.count += 1;
+  return { allowed: true, retryAfterSec: 0 };
+}
+
+function resolveAllowedModel(requestedModel) {
+  if (typeof requestedModel === 'string') {
+    const trimmed = requestedModel.trim();
+    if (ALLOWED_MODELS.includes(trimmed)) {
+      return trimmed;
+    }
+  }
+  return DEFAULT_MODEL;
+}
+
+export default {
+  async fetch(request, env) {
     const url = new URL(request.url);
     const pathname = url.pathname;
     const origin = url.origin || `https://${url.host}`;
+
+    const { headers: corsHeaders, originHeader } = buildCorsHeaders(request, origin, env);
+
+    if (request.method === 'OPTIONS') {
+      if (originHeader && !corsHeaders['Access-Control-Allow-Origin']) {
+        return new Response(null, { status: 403, headers: corsHeaders });
+      }
+      return new Response(null, { status: 204, headers: corsHeaders });
+    }
 
     // 1. Robots.txt for Google Search Console, Bing, and Web Crawlers
     if (pathname === '/robots.txt') {
@@ -67,31 +168,37 @@ export default {
       });
     }
 
-    // 2. Dynamic Sitemap.xml: all main pages
+    // 2. Dynamic Sitemap.xml aligned with SPA routes
     if (pathname === '/sitemap.xml' || pathname === '/sitemap_index.xml' || pathname === '/sitemap') {
       const sitemap = `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url>
     <loc>${origin}/</loc>
-    <lastmod>2026-11-10</lastmod>
+    <lastmod>2026-11-12</lastmod>
     <changefreq>daily</changefreq>
     <priority>1.0</priority>
   </url>
   <url>
-    <loc>${origin}/about.html</loc>
-    <lastmod>2026-11-10</lastmod>
+    <loc>${origin}/about</loc>
+    <lastmod>2026-11-12</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>${origin}/privacy.html</loc>
-    <lastmod>2026-11-10</lastmod>
+    <loc>${origin}/privacy-policy</loc>
+    <lastmod>2026-11-12</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.6</priority>
   </url>
   <url>
-    <loc>${origin}/contact.html</loc>
-    <lastmod>2026-11-10</lastmod>
+    <loc>${origin}/contact</loc>
+    <lastmod>2026-11-12</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.6</priority>
+  </url>
+  <url>
+    <loc>${origin}/terms</loc>
+    <lastmod>2026-11-12</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.6</priority>
   </url>
@@ -106,7 +213,7 @@ export default {
       });
     }
 
-    // 3. Static assets & SPA client routing (prevent 404 for /english-to-urdu, /urdu-to-english, etc.)
+    // 3. Static assets & SPA client routing
     if (env.ASSETS && !pathname.startsWith('/api/')) {
       const assetRes = await env.ASSETS.fetch(request);
       if (assetRes.status !== 404) {
@@ -117,30 +224,60 @@ export default {
       }
     }
 
-    const jsonResponse = (data, status = 200) => {
+    const jsonResponse = (data, status = 200, extraHeaders = {}) => {
       return new Response(JSON.stringify(data), {
         status,
-        headers: { 'Content-Type': 'application/json', ...corsHeaders },
+        headers: { 'Content-Type': 'application/json', ...corsHeaders, ...extraHeaders },
       });
     };
 
-    // 4. API Endpoints
-    const apiKey = (env.GEMINI_API_KEY || env.API_KEY || request.headers.get('x-gemini-api-key') || '').trim();
-    if (!apiKey) {
+    // 4. Rate limit /api/* requests per IP
+    if (pathname.startsWith('/api/')) {
+      const rl = checkRateLimit(request);
+      if (!rl.allowed) {
+        return jsonResponse(
+          { status: 'error', error: 'Too many requests. Please wait a moment and try again.' },
+          429,
+          { 'Retry-After': String(rl.retryAfterSec) }
+        );
+      }
+    }
+
+    const rawApiKey = (env.GEMINI_API_KEY || env.API_KEY || '').trim().replace(/^["']|["']$/g, '');
+    const hasValidApiKey = Boolean(
+      rawApiKey && rawApiKey !== 'MY_GEMINI_API_KEY' && rawApiKey !== 'YOUR_GEMINI_API_KEY'
+    );
+
+    if (pathname === '/api/health') {
+      return jsonResponse({ status: 'ok', hasApiKey: hasValidApiKey });
+    }
+
+    if (!hasValidApiKey) {
       return jsonResponse({ status: 'error', error: 'GEMINI_API_KEY is missing in Cloudflare variables' }, 401);
     }
 
-    const MODELS = ['gemini-flash-lite-latest', 'gemini-3.5-flash-lite', 'gemini-2.5-flash-lite'];
+    const apiKey = rawApiKey;
 
-    async function callGemini(contents, generationConfig = {}) {
+    async function callGemini(contents, generationConfig = {}, preferredModel = DEFAULT_MODEL) {
+      const modelCandidates = Array.from(
+        new Set([preferredModel, ...ALLOWED_MODELS].filter(Boolean))
+      );
+
       let lastErrMsg = 'Gemini API call failed';
-      for (const model of MODELS) {
+      for (const model of modelCandidates) {
         try {
-          const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ contents, generationConfig }),
-          });
+          const res = await fetch(
+            `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+            {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'x-goog-api-key': apiKey,
+              },
+              body: JSON.stringify({ contents, generationConfig }),
+              signal: AbortSignal.timeout(15000),
+            }
+          );
 
           const data = await res.json();
           if (res.ok && data.candidates?.[0]?.content?.parts?.[0]) {
@@ -150,17 +287,13 @@ export default {
             lastErrMsg = data.error.message;
           }
         } catch (e) {
-          lastErrMsg = e.message || lastErrMsg;
+          lastErrMsg = e?.message || lastErrMsg;
         }
       }
       throw new Error(lastErrMsg);
     }
 
     try {
-      if (pathname === '/api/health') {
-        return jsonResponse({ status: 'ok', hasApiKey: true });
-      }
-
       let bodyData = {};
       try {
         bodyData = await request.json();
@@ -169,23 +302,29 @@ export default {
       }
 
       if (pathname === '/api/translate' && request.method === 'POST') {
-        const { text, from, to } = bodyData;
-        if (!text || !text.trim()) {
+        const { text, from, to, model } = bodyData;
+        if (!text || typeof text !== 'string' || !text.trim()) {
           return jsonResponse({ status: 'error', error: 'No text provided' }, 400);
         }
         const sourceLang = from || 'English';
         const targetLang = to || 'Urdu';
 
+        if (sourceLang.toLowerCase() === targetLang.toLowerCase()) {
+          return jsonResponse({ status: 'success', translation: text.trim(), translatedText: text.trim() });
+        }
+
+        const selectedModel = resolveAllowedModel(model);
+
         const prompt = `Translate the following text faithfully from ${sourceLang} to ${targetLang}.
 CRITICAL ACCURACY RULES:
-1. Translate names, proper nouns, and person identities with 100% exact phonetic accuracy. DO NOT alter, replace, or guess any person's name (e.g. 'Abdul aziz' MUST be translated as 'عبدالعزیز' or 'عبد العزیز', NEVER as 'عبداللطیف' or any different name).
+1. Translate names, proper nouns, and person identities with 100% exact phonetic accuracy. DO NOT alter, replace, or guess any person's name.
 2. Output ONLY the translated text, with no explanations, notes, or extra characters.
 3. Preserve original capitalization and punctuation where appropriate.
 
 Text:
 ${text.trim()}`;
 
-        const data = await callGemini([{ parts: [{ text: prompt }] }], { temperature: 0.0 });
+        const data = await callGemini([{ parts: [{ text: prompt }] }], { temperature: 0.0 }, selectedModel);
         const translation = data.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || '';
 
         return jsonResponse({ status: 'success', translation, translatedText: translation });
@@ -193,73 +332,103 @@ ${text.trim()}`;
 
       if (pathname === '/api/transcribe' && request.method === 'POST') {
         const { audioBase64, mimeType, lang } = bodyData;
-        if (!audioBase64) {
+        if (!audioBase64 || typeof audioBase64 !== 'string') {
           return jsonResponse({ status: 'error', error: 'No audio provided' }, 400);
         }
         const cleanBase64 = audioBase64.includes(';base64,') ? audioBase64.split(';base64,')[1] : audioBase64;
         const language = lang || 'English';
 
-        const data = await callGemini([{
-          parts: [
-            { inlineData: { mimeType: mimeType || 'audio/webm', data: cleanBase64 } },
-            { text: `Transcribe this audio in ${language}. Return ONLY the transcribed text accurately.` }
-          ]
-        }], { temperature: 0.0 });
+        const data = await callGemini(
+          [
+            {
+              parts: [
+                { inlineData: { mimeType: mimeType || 'audio/webm', data: cleanBase64 } },
+                { text: `Transcribe this audio in ${language}. Return ONLY the transcribed text accurately.` },
+              ],
+            },
+          ],
+          { temperature: 0.0 },
+          TRANSCRIBE_MODEL
+        );
 
         const transcript = data.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || '';
         return jsonResponse({ status: 'success', transcript, translatedText: transcript });
       }
 
       if (pathname === '/api/analyze-image' && request.method === 'POST') {
-        const { imageBase64, mimeType, to } = bodyData;
-        if (!imageBase64) {
+        const { imageBase64, mimeType, to, model } = bodyData;
+        if (!imageBase64 || typeof imageBase64 !== 'string') {
           return jsonResponse({ status: 'error', error: 'No image provided' }, 400);
         }
         const cleanBase64 = imageBase64.includes(';base64,') ? imageBase64.split(';base64,')[1] : imageBase64;
         const targetLang = to || 'Urdu';
+        const selectedModel = resolveAllowedModel(model);
 
-        const data = await callGemini([{
-          parts: [
-            { inlineData: { mimeType: mimeType || 'image/jpeg', data: cleanBase64 } },
-            { text: `Extract text from this image and translate into ${targetLang}. Return JSON: {"extractedText": "...", "translatedText": "..."}` }
-          ]
-        }], { responseMimeType: 'application/json' });
+        const data = await callGemini(
+          [
+            {
+              parts: [
+                { inlineData: { mimeType: mimeType || 'image/jpeg', data: cleanBase64 } },
+                {
+                  text: `Extract text from this image and translate into ${targetLang}. Return JSON: {"extractedText": "...", "translatedText": "..."}`,
+                },
+              ],
+            },
+          ],
+          { responseMimeType: 'application/json' },
+          selectedModel
+        );
 
         const jsonText = data.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
         let parsed = {};
-        try { parsed = JSON.parse(jsonText); } catch { parsed = { extractedText: jsonText, translatedText: jsonText }; }
+        try {
+          parsed = JSON.parse(jsonText);
+        } catch {
+          parsed = { extractedText: jsonText, translatedText: jsonText };
+        }
 
         return jsonResponse({
           status: 'success',
           extractedText: parsed.extractedText || '',
-          translatedText: parsed.translatedText || ''
+          translatedText: parsed.translatedText || '',
         });
       }
 
       if (pathname === '/api/tts' && request.method === 'POST') {
         const { text } = bodyData;
-        if (!text || !text.trim()) {
+        if (!text || typeof text !== 'string' || !text.trim()) {
           return jsonResponse({ status: 'error', error: 'No text provided' }, 400);
         }
 
         try {
-          const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=${apiKey}`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              contents: [{ role: 'user', parts: [{ text: text.trim() }] }],
-              generationConfig: {
-                responseModalities: ['AUDIO'],
-                speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: 'Kore' } } }
-              }
-            })
-          });
+          const res = await fetch(
+            `https://generativelanguage.googleapis.com/v1beta/models/${TTS_MODEL}:generateContent`,
+            {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'x-goog-api-key': apiKey,
+              },
+              body: JSON.stringify({
+                contents: [{ role: 'user', parts: [{ text: text.trim() }] }],
+                generationConfig: {
+                  responseModalities: ['AUDIO'],
+                  speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: 'Kore' } } },
+                },
+              }),
+              signal: AbortSignal.timeout(15000),
+            }
+          );
 
           if (res.ok) {
             const resData = await res.json();
-            const pcmAudio = resData.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+            const inlineData = resData.candidates?.[0]?.content?.parts?.[0]?.inlineData;
+            const pcmAudio = inlineData?.data;
             if (pcmAudio) {
-              const wavAudio = pcmToWavBase64(pcmAudio, 24000);
+              const returnedMime = (inlineData?.mimeType || '').toLowerCase();
+              const wavAudio = returnedMime.includes('wav')
+                ? pcmAudio
+                : pcmToWavBase64(pcmAudio, 24000);
               return jsonResponse({ status: 'success', audioBase64: wavAudio, mimeType: 'audio/wav' });
             }
           }
@@ -269,11 +438,10 @@ ${text.trim()}`;
 
         return jsonResponse({ status: 'fallback', message: 'Use browser speech' });
       }
-
     } catch (err) {
-      return jsonResponse({ status: 'error', error: err.message || 'Processing failed' }, 500);
+      return jsonResponse({ status: 'error', error: err?.message || 'Processing failed' }, 500);
     }
 
     return jsonResponse({ status: 'error', error: `Route ${pathname} not found` }, 404);
-  }
+  },
 };

@@ -1,7 +1,7 @@
 const MODEL_OPTIONS = [
-  { label: 'Gemini Flash — fast', id: 'gemini-flash-lite-latest' },
-  { label: 'Gemini Pro — advanced', id: 'gemini-3.5-flash-lite' },
-  { label: 'Other configured model', id: 'gemini-3-flash-preview' },
+  { label: 'Gemini Flash Lite — fast', id: 'gemini-2.5-flash-lite' },
+  { label: 'Gemini Flash — balanced', id: 'gemini-2.5-flash' },
+  { label: 'Gemini 3 Flash — advanced', id: 'gemini-3-flash-preview' },
 ];
 const ids = MODEL_OPTIONS.map(m => m.id);
 const uniqueIds = new Set(ids);

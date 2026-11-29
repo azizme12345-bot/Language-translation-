@@ -4,6 +4,23 @@
  */
 
 import React, { useState, useEffect, useRef } from 'react';
+import {
+  ArrowLeftRight,
+  Camera,
+  ClipboardPaste,
+  Copy,
+  FileText,
+  Image as ImageIcon,
+  Languages,
+  Menu,
+  Mic,
+  Moon,
+  ScanText,
+  Share2,
+  Sun,
+  Volume2,
+  X,
+} from 'lucide-react';
 
 const LANGUAGE_SPEECH_MAP: Record<string, string> = {
   English: 'en-US',
@@ -15,11 +32,188 @@ const LANGUAGE_SPEECH_MAP: Record<string, string> = {
   Spanish: 'es-ES',
 };
 
-const MODEL_OPTIONS = [
-  { label: 'Gemini Flash — fast', id: 'gemini-flash-lite-latest' },
-  { label: 'Gemini Pro — advanced', id: 'gemini-3.5-flash-lite' },
-  { label: 'Other configured model', id: 'gemini-3-flash-preview' },
+const POPULAR_LANGUAGES = [
+  { name: 'English', code: 'EN' },
+  { name: 'Urdu', code: 'UR' },
+  { name: 'Hindi', code: 'HI' },
+  { name: 'Punjabi', code: 'PA' },
+  { name: 'Arabic', code: 'AR' },
+  { name: 'French', code: 'FR' },
+  { name: 'Spanish', code: 'ES' },
 ];
+
+const MODEL_OPTIONS = [
+  { label: 'Gemini Flash Lite — fast', id: 'gemini-2.5-flash-lite' },
+  { label: 'Gemini Flash — balanced', id: 'gemini-2.5-flash' },
+  { label: 'Gemini 3 Flash — advanced', id: 'gemini-3-flash-preview' },
+];
+
+const RTL_LANGUAGES = new Set(['Urdu', 'Arabic']);
+
+function getTextDirection(lang: string): 'rtl' | 'ltr' {
+  return RTL_LANGUAGES.has(lang) ? 'rtl' : 'ltr';
+}
+
+function normalizeRoute(pathname: string): string {
+  const clean = pathname.toLowerCase().replace(/\/+$/, '') || '/';
+  if (clean === '/about.html') return '/about';
+  if (clean === '/contact.html') return '/contact';
+  if (clean === '/privacy.html' || clean === '/privacy') return '/privacy-policy';
+  if (clean === '/terms.html') return '/terms';
+  return clean;
+}
+
+const DEFAULT_RESULT_PLACEHOLDER = 'Translation will appear here…';
+
+const UI_COPY: Record<string, {
+  home: string;
+  about: string;
+  contact: string;
+  privacy: string;
+  terms: string;
+  workspaceTitle: string;
+  sourcePlaceholder: string;
+  resultPlaceholder: string;
+  mic: string;
+  listening: string;
+  camera: string;
+  image: string;
+  file: string;
+  paste: string;
+  clear: string;
+  translateBtn: string;
+  translatingBtn: string;
+  translationHeading: string;
+  quickToolsTitle: string;
+  toolVoiceTitle: string;
+  toolVoiceDesc: string;
+  toolImageTitle: string;
+  toolImageDesc: string;
+  toolOcrTitle: string;
+  toolOcrDesc: string;
+  toolTypingTitle: string;
+  toolTypingDesc: string;
+  popularLangsTitle: string;
+  demoHeading: string;
+  demoSubheading: string;
+  settings: string;
+  appLanguageLabel: string;
+  installPwaLabel: string;
+  installAppBtn: string;
+  modelLabel: string;
+}> = {
+  English: {
+    home: 'Home',
+    about: 'About Us',
+    contact: 'Contact Us',
+    privacy: 'Privacy Policy',
+    terms: 'Terms of Service',
+    workspaceTitle: 'Online Language Translator',
+    sourcePlaceholder: 'Type or paste text here…',
+    resultPlaceholder: DEFAULT_RESULT_PLACEHOLDER,
+    mic: 'Mic',
+    listening: 'Listening…',
+    camera: 'Camera',
+    image: 'Image',
+    file: 'File',
+    paste: 'Paste',
+    clear: 'Clear',
+    translateBtn: 'Translate / Analyze',
+    translatingBtn: 'Translating…',
+    translationHeading: 'Translation',
+    quickToolsTitle: 'Quick Tools',
+    toolVoiceTitle: 'Voice Translation',
+    toolVoiceDesc: 'Speak into mic to transcribe',
+    toolImageTitle: 'Image Translation',
+    toolImageDesc: 'Upload a photo to translate',
+    toolOcrTitle: 'Image to Text (OCR)',
+    toolOcrDesc: 'Extract words from camera',
+    toolTypingTitle: 'Urdu ⇄ English Typing',
+    toolTypingDesc: 'Switch RTL & LTR workspace',
+    popularLangsTitle: 'Popular Languages',
+    demoHeading: 'Translate naturally',
+    demoSubheading: 'Designed for clear communication across text, speech, camera, and files.',
+    settings: 'Settings',
+    appLanguageLabel: 'App language',
+    installPwaLabel: 'Install App (PWA)',
+    installAppBtn: 'Install App',
+    modelLabel: 'Translation Model',
+  },
+  Urdu: {
+    home: 'ہوم',
+    about: 'ہمارے بارے میں',
+    contact: 'رابطہ کریں',
+    privacy: 'پرائیویسی پالیسی',
+    terms: 'شرائط و ضوابط',
+    workspaceTitle: 'آن لائن لینگویج ٹرانسلیٹر',
+    sourcePlaceholder: 'یہاں متن لکھیں یا پیسٹ کریں…',
+    resultPlaceholder: 'ترجمہ یہاں ظاہر ہوگا…',
+    mic: 'مائیک',
+    listening: 'سن رہا ہے…',
+    camera: 'کیمرہ',
+    image: 'تصویر',
+    file: 'فائل',
+    paste: 'پیسٹ',
+    clear: 'صاف کریں',
+    translateBtn: 'ترجمہ / تجزیہ کریں',
+    translatingBtn: 'ترجمہ ہو رہا ہے…',
+    translationHeading: 'ترجمہ',
+    quickToolsTitle: 'فوری ٹولز',
+    toolVoiceTitle: 'وائس ترجمہ',
+    toolVoiceDesc: 'مائیک پر بول کر لکھیں',
+    toolImageTitle: 'تصویر ترجمہ',
+    toolImageDesc: 'تصویر اپ لوڈ کر کے ترجمہ کریں',
+    toolOcrTitle: 'تصویر سے متن (OCR)',
+    toolOcrDesc: 'کیمرہ یا تصویر سے الفاظ نکالیں',
+    toolTypingTitle: 'اردو ⇄ انگریزی ٹائپنگ',
+    toolTypingDesc: 'فوری اردو اور انگریزی موڈ',
+    popularLangsTitle: 'مقبول زبانیں',
+    demoHeading: 'قدرتی انداز میں ترجمہ کریں',
+    demoSubheading: 'متن، آواز، کیمرہ اور فائلز کے ساتھ واضح ابلاغ کے لیے تیار کردہ۔',
+    settings: 'ترتیبات',
+    appLanguageLabel: 'ایپ کی زبان',
+    installPwaLabel: 'ایپ انسٹال کریں (PWA)',
+    installAppBtn: 'ایپ انسٹال کریں',
+    modelLabel: 'ترجمہ ماڈل',
+  },
+  Hindi: {
+    home: 'होम',
+    about: 'हमारे बारे में',
+    contact: 'संपर्क करें',
+    privacy: 'गोपनीयता नीति',
+    terms: 'सेवा की शर्तें',
+    workspaceTitle: 'ऑनलाइन भाषा अनुवादक',
+    sourcePlaceholder: 'यहाँ टेक्स्ट लिखें या पेस्ट करें…',
+    resultPlaceholder: 'अनुवाद यहाँ दिखाई देगा…',
+    mic: 'माइक',
+    listening: 'सुन रहा है…',
+    camera: 'कैमरा',
+    image: 'छवि',
+    file: 'फ़ाइल',
+    paste: 'पेस्ट',
+    clear: 'साफ़ करें',
+    translateBtn: 'अनुवाद / विश्लेषण करें',
+    translatingBtn: 'अनुवाद हो रहा है…',
+    translationHeading: 'अनुवाद',
+    quickToolsTitle: 'त्वरित टूल्स',
+    toolVoiceTitle: 'वॉइस अनुवाद',
+    toolVoiceDesc: 'माइक पर बोलकर लिखें',
+    toolImageTitle: 'छवि अनुवाद',
+    toolImageDesc: 'फोटो अपलोड कर अनुवाद करें',
+    toolOcrTitle: 'छवि से टेक्स्ट (OCR)',
+    toolOcrDesc: 'कैमरा या छवि से शब्द निकालें',
+    toolTypingTitle: 'उर्दू ⇄ अंग्रेज़ी टाइपिंग',
+    toolTypingDesc: 'त्वरित RTL और LTR मोड',
+    popularLangsTitle: 'लोकप्रिय भाषाएँ',
+    demoHeading: 'स्वाभाविक रूप से अनुवाद करें',
+    demoSubheading: 'टेक्स्ट, आवाज़, कैमरा और फ़ाइलों के ज़रिए स्पष्ट संवाद के लिए बनाया गया।',
+    settings: 'सेटिंग्स',
+    appLanguageLabel: 'ऐप की भाषा',
+    installPwaLabel: 'ऐप इंस्टॉल करें (PWA)',
+    installAppBtn: 'ऐप इंस्टॉल करें',
+    modelLabel: 'अनुवाद मॉडल',
+  },
+};
 
 async function parseSafeJson(res: Response): Promise<any> {
   const text = await res.text();
@@ -37,21 +231,29 @@ export default function App() {
   const [fromLang, setFromLang] = useState('English');
   const [toLang, setToLang] = useState('Urdu');
   const [sourceText, setSourceText] = useState('');
-  const [resultText, setResultText] = useState('Translation will appear here…');
+  const [resultText, setResultText] = useState('');
   const [statusText, setStatusText] = useState('');
   const [isTranslating, setIsTranslating] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [appLanguage, setAppLanguage] = useState('English');
-  const [selectedModelIndex, setSelectedModelIndex] = useState(0);
-  const [customApiKey, setCustomApiKey] = useState(() => {
+  const [appLanguage, setAppLanguage] = useState(() => {
     try {
-      return localStorage.getItem('gemini_api_key') || '';
+      const saved = localStorage.getItem('app_language');
+      return saved && UI_COPY[saved] ? saved : 'English';
     } catch {
-      return '';
+      return 'English';
     }
   });
+  const [selectedModelIndex, setSelectedModelIndex] = useState(0);
   const [isListening, setIsListening] = useState(false);
+  const [isDarkMode, setIsDarkMode] = useState(() => {
+    try {
+      return localStorage.getItem('theme') === 'dark';
+    } catch {
+      return false;
+    }
+  });
 
+  const sourceTextareaRef = useRef<HTMLTextAreaElement>(null);
   const imageFileInputRef = useRef<HTMLInputElement>(null);
   const anyFileInputRef = useRef<HTMLInputElement>(null);
   const recognitionRef = useRef<any>(null);
@@ -62,11 +264,15 @@ export default function App() {
   const deferredPromptRef = useRef<any>(null);
   const [isPlayingAudio, setIsPlayingAudio] = useState(false);
   const currentAudioRef = useRef<HTMLAudioElement | null>(null);
-  const [currentRoute, setCurrentRoute] = useState(() => window.location.pathname.toLowerCase());
+  const ttsAbortRef = useRef<AbortController | null>(null);
+  const isGeneratingTtsRef = useRef<boolean>(false);
+  const isTranslatingRef = useRef<boolean>(false);
+  const [currentRoute, setCurrentRoute] = useState(() => normalizeRoute(window.location.pathname));
 
   const navigate = (path: string) => {
-    window.history.pushState({}, '', path);
-    setCurrentRoute(path.toLowerCase());
+    const normalized = normalizeRoute(path);
+    window.history.pushState({}, '', normalized);
+    setCurrentRoute(normalized);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -76,6 +282,7 @@ export default function App() {
       const savedTheme = localStorage.getItem('theme');
       if (savedTheme === 'dark') {
         document.body.classList.add('dark');
+        setIsDarkMode(true);
       }
     } catch {
       // ignore
@@ -110,16 +317,22 @@ export default function App() {
     };
   }, []);
 
-  // Set the page language tag to match the app language (en for English, ur for Urdu)
+  // Persist app language and set HTML lang attribute
   useEffect(() => {
-    const langCode = appLanguage.toLowerCase().startsWith('ur') ? 'ur' : 'en';
+    const lower = appLanguage.toLowerCase();
+    const langCode = lower.startsWith('ur') ? 'ur' : lower.startsWith('hi') ? 'hi' : 'en';
     document.documentElement.lang = langCode;
+    try {
+      localStorage.setItem('app_language', appLanguage);
+    } catch {
+      // ignore
+    }
   }, [appLanguage]);
 
   // Initialize language direction and update SEO title/description based on URL route
   useEffect(() => {
     const handlePopState = () => {
-      setCurrentRoute(window.location.pathname.toLowerCase());
+      setCurrentRoute(normalizeRoute(window.location.pathname));
     };
     window.addEventListener('popstate', handlePopState);
 
@@ -155,6 +368,7 @@ export default function App() {
 
   const toggleTheme = () => {
     const isDark = document.body.classList.toggle('dark');
+    setIsDarkMode(isDark);
     try {
       localStorage.setItem('theme', isDark ? 'dark' : 'light');
     } catch {
@@ -168,15 +382,44 @@ export default function App() {
     setFromLang(prevTo);
     setToLang(prevFrom);
 
-    if (resultText && resultText !== 'Translation will appear here…') {
+    if (resultText && resultText !== DEFAULT_RESULT_PLACEHOLDER) {
       setSourceText(resultText);
-      setResultText(sourceText || 'Translation will appear here…');
+      setResultText(sourceText || '');
     }
   };
 
+  const stopAudioPlayback = () => {
+    isGeneratingTtsRef.current = false;
+    if (ttsAbortRef.current) {
+      try {
+        ttsAbortRef.current.abort();
+      } catch {
+        // ignore
+      }
+      ttsAbortRef.current = null;
+    }
+    if (currentAudioRef.current) {
+      try {
+        currentAudioRef.current.pause();
+        currentAudioRef.current = null;
+      } catch {
+        // ignore
+      }
+    }
+    if ('speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // ignore
+      }
+    }
+    setIsPlayingAudio(false);
+  };
+
   const handleClear = () => {
+    stopAudioPlayback();
     setSourceText('');
-    setResultText('Translation will appear here…');
+    setResultText('');
     setStatusText('');
   };
 
@@ -198,28 +441,34 @@ export default function App() {
     }
   };
 
+  const stopMicCapture = () => {
+    setIsListening(false);
+    if (recognitionRef.current) {
+      try {
+        recognitionRef.current.stop();
+      } catch {
+        // ignore
+      }
+    }
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      try {
+        mediaRecorderRef.current.stop();
+      } catch {
+        // ignore
+      }
+    }
+  };
+
   const handleMic = async () => {
     // If currently listening, stop it cleanly
     if (isListening) {
-      setIsListening(false);
-      setStatusText('Processing your speech with Gemini AI…');
-
-      if (recognitionRef.current) {
-        try {
-          recognitionRef.current.stop();
-        } catch {
-          // ignore
-        }
-      }
-      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
-        try {
-          mediaRecorderRef.current.stop();
-        } catch {
-          // ignore
-        }
-      }
+      setStatusText('Processing your speech…');
+      stopMicCapture();
       return;
     }
+
+    // Stop any active audio playback so Mic and Listen never overlap
+    stopAudioPlayback();
 
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       setStatusText('Microphone access is not supported in this browser.');
@@ -281,16 +530,9 @@ export default function App() {
         reader.onload = async () => {
           try {
             const base64Audio = reader.result as string;
-            const headers: Record<string, string> = {
-              'Content-Type': 'application/json',
-            };
-            if (customApiKey && customApiKey.trim().length >= 30) {
-              headers['x-gemini-api-key'] = customApiKey.trim();
-            }
-
             const res = await fetch('/api/transcribe', {
               method: 'POST',
-              headers,
+              headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
                 audioBase64: base64Audio,
                 mimeType: recorder.mimeType || 'audio/webm',
@@ -313,6 +555,9 @@ export default function App() {
             console.error('Audio transcription error:', err);
             setStatusText('Audio transcription error: ' + (err?.message || 'Failed'));
           }
+        };
+        reader.onerror = () => {
+          setStatusText('Error reading recorded audio.');
         };
         reader.readAsDataURL(audioBlob);
       };
@@ -358,6 +603,10 @@ export default function App() {
       }
     } catch (err: any) {
       setIsListening(false);
+      if (audioStreamRef.current) {
+        audioStreamRef.current.getTracks().forEach((t) => t.stop());
+        audioStreamRef.current = null;
+      }
       if (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError') {
         setStatusText('Microphone permission denied. Please click the lock or camera icon in your browser address bar to allow Microphone.');
       } else if (err.name === 'NotFoundError' || err.name === 'DevicesNotFoundError') {
@@ -371,26 +620,22 @@ export default function App() {
 
 
   const handleTranslate = async () => {
+    if (isTranslatingRef.current) return;
+
     if (!sourceText || !sourceText.trim()) {
       setStatusText('Please enter text to translate or upload an image.');
       return;
     }
 
+    isTranslatingRef.current = true;
     setIsTranslating(true);
     setStatusText(`Translating from ${fromLang} to ${toLang}…`);
 
     try {
-      const selectedModel = MODEL_OPTIONS[selectedModelIndex]?.id || 'gemini-3.6-flash';
-      const headers: Record<string, string> = {
-        'Content-Type': 'application/json',
-      };
-      if (customApiKey && customApiKey.trim().length >= 10) {
-        headers['x-gemini-api-key'] = customApiKey.trim();
-      }
-
+      const selectedModel = MODEL_OPTIONS[selectedModelIndex]?.id || 'gemini-2.5-flash-lite';
       const res = await fetch('/api/translate', {
         method: 'POST',
-        headers,
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           text: sourceText,
           from: fromLang,
@@ -411,6 +656,7 @@ export default function App() {
       console.error('Translate error:', err);
       setStatusText(err.message || 'Translation error occurred.');
     } finally {
+      isTranslatingRef.current = false;
       setIsTranslating(false);
     }
   };
@@ -421,8 +667,8 @@ export default function App() {
       return;
     }
 
-    if (file.size > 20 * 1024 * 1024) {
-      setStatusText('Image file is too large. Please select an image under 20MB.');
+    if (file.size > 15 * 1024 * 1024) {
+      setStatusText('Image file is too large. Please select an image under 15MB.');
       return;
     }
 
@@ -435,17 +681,10 @@ export default function App() {
         setStatusText('Analyzing image and translating text with Gemini Vision…');
         setIsTranslating(true);
 
-        const selectedModel = MODEL_OPTIONS[selectedModelIndex]?.id || 'gemini-3.6-flash';
-        const headers: Record<string, string> = {
-          'Content-Type': 'application/json',
-        };
-        if (customApiKey && customApiKey.trim().length >= 30) {
-          headers['x-gemini-api-key'] = customApiKey.trim();
-        }
-
+        const selectedModel = MODEL_OPTIONS[selectedModelIndex]?.id || 'gemini-2.5-flash-lite';
         const res = await fetch('/api/analyze-image', {
           method: 'POST',
-          headers,
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             imageBase64: base64Data,
             mimeType: file.type,
@@ -494,7 +733,12 @@ export default function App() {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    if (file.type.startsWith('text/') || file.name.endsWith('.txt')) {
+    if (file.type.startsWith('text/') || file.name.toLowerCase().endsWith('.txt')) {
+      if (file.size > 1 * 1024 * 1024) {
+        setStatusText('Text file is too large. Please select a file under 1MB.');
+        e.target.value = '';
+        return;
+      }
       const reader = new FileReader();
       reader.onload = () => {
         setSourceText(reader.result as string);
@@ -513,45 +757,51 @@ export default function App() {
   };
 
   const handleListen = async () => {
-    if (!resultText || resultText === 'Translation will appear here…') {
+    if (!resultText || resultText === DEFAULT_RESULT_PLACEHOLDER) {
       setStatusText('No translation available to listen to.');
       return;
     }
 
-    // If currently playing, clicking again pauses audio
-    if (isPlayingAudio && currentAudioRef.current) {
-      try {
-        currentAudioRef.current.pause();
-        currentAudioRef.current = null;
-      } catch {
-        // ignore
-      }
-      setIsPlayingAudio(false);
+    // Prevent duplicate /api/tts requests on rapid double-clicks while generating audio
+    if (isGeneratingTtsRef.current) {
+      return;
+    }
+
+    // If currently playing (audio element or browser speechSynthesis), stop it cleanly
+    if (isPlayingAudio) {
+      stopAudioPlayback();
       setStatusText('Audio playback stopped.');
       return;
     }
 
+    // Stop active microphone capture so Mic and Listen never overlap
+    if (isListening) {
+      hasLiveSpeechRef.current = true;
+      stopMicCapture();
+    }
+
+    const controller = new AbortController();
+    ttsAbortRef.current = controller;
+    isGeneratingTtsRef.current = true;
     setIsPlayingAudio(true);
     setStatusText(`Generating voice audio in ${toLang}…`);
 
     try {
-      const headers: Record<string, string> = {
-        'Content-Type': 'application/json',
-      };
-      if (customApiKey && customApiKey.trim().length >= 30) {
-        headers['x-gemini-api-key'] = customApiKey.trim();
-      }
-
       const res = await fetch('/api/tts', {
         method: 'POST',
-        headers,
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           text: resultText,
           lang: toLang,
         }),
+        signal: controller.signal,
       });
 
       const data = await parseSafeJson(res);
+      if (controller.signal.aborted) {
+        return;
+      }
+
       if (!res.ok) {
         throw new Error(data.error || data.message || 'TTS server error');
       }
@@ -560,6 +810,7 @@ export default function App() {
         throw new Error('No audio returned');
       }
 
+      isGeneratingTtsRef.current = false;
       const audio = new Audio(`data:${data.mimeType || 'audio/wav'};base64,${data.audioBase64}`);
       currentAudioRef.current = audio;
 
@@ -581,6 +832,11 @@ export default function App() {
 
       await audio.play();
     } catch (err: any) {
+      isGeneratingTtsRef.current = false;
+      if (controller.signal.aborted || err?.name === 'AbortError') {
+        return;
+      }
+
       console.warn('Gemini TTS error, attempting browser SpeechSynthesis fallback:', err);
       if ('speechSynthesis' in window) {
         try {
@@ -624,11 +880,15 @@ export default function App() {
 
       setIsPlayingAudio(false);
       setStatusText('Could not play speech.');
+    } finally {
+      if (ttsAbortRef.current === controller) {
+        ttsAbortRef.current = null;
+      }
     }
   };
 
   const handleCopy = async () => {
-    if (!resultText || resultText === 'Translation will appear here…') {
+    if (!resultText || resultText === DEFAULT_RESULT_PLACEHOLDER) {
       setStatusText('No translation to copy.');
       return;
     }
@@ -652,7 +912,7 @@ export default function App() {
   };
 
   const handleShare = async () => {
-    if (!resultText || resultText === 'Translation will appear here…') {
+    if (!resultText || resultText === DEFAULT_RESULT_PLACEHOLDER) {
       setStatusText('No translation to share.');
       return;
     }
@@ -714,267 +974,81 @@ export default function App() {
     setStatusText('PWA manifest and service worker are active. Use your browser menu to install this app.');
   };
 
+  const t = UI_COPY[appLanguage] || UI_COPY.English;
   const isInfoPage = ['/about', '/contact', '/privacy-policy', '/terms'].includes(currentRoute);
-
-  if (isInfoPage) {
-    return (
-      <div className="app">
-        <header className="topbar">
-          <a
-            href="/"
-            className="logo"
-            aria-label="Home"
-            onClick={(e) => {
-              e.preventDefault();
-              navigate('/');
-            }}
-            style={{ textDecoration: 'none' }}
-          >
-            A文
-          </a>
-          <div className="brand">
-            <strong>Language Translator</strong>
-            <span>Translate · Type · Listen · Connect</span>
-          </div>
-          <nav className="webnav" aria-label="Main navigation">
-            <a href="/" onClick={(e) => { e.preventDefault(); navigate('/'); }}>Home</a>
-            <a href="/about" onClick={(e) => { e.preventDefault(); navigate('/about'); }}>About Us</a>
-            <a href="/contact" onClick={(e) => { e.preventDefault(); navigate('/contact'); }}>Contact Us</a>
-            <a href="/privacy-policy" onClick={(e) => { e.preventDefault(); navigate('/privacy-policy'); }}>Privacy Policy</a>
-            <a href="/terms" onClick={(e) => { e.preventDefault(); navigate('/terms'); }}>Terms of Service</a>
-          </nav>
-          <button
-            className="iconbtn"
-            id="theme"
-            onClick={toggleTheme}
-            aria-label="Toggle light and dark mode"
-            title="Toggle theme"
-          >
-            <svg viewBox="0 0 24 24">
-              <circle cx="12" cy="12" r="4" />
-              <path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42" />
-            </svg>
-          </button>
-        </header>
-
-        <main className="section" style={{ paddingTop: '40px', paddingBottom: '40px', maxWidth: '820px' }}>
-          {currentRoute === '/about' && (
-            <article>
-              <h1 style={{ fontSize: '32px', margin: '0 0 16px' }}>About Us</h1>
-              <p style={{ color: 'var(--muted)', marginBottom: '14px' }}>
-                Language Translator is a free online English to Urdu and Urdu to English translation tool designed to make everyday communication simple, fast, and accessible. It helps users translate typed text, spoken words, camera photos, images, and text files quickly from any modern web browser without requiring account registration or software downloads.
-              </p>
-              <p style={{ color: 'var(--muted)', marginBottom: '14px' }}>
-                Whether you are studying, traveling, reading documents, or communicating across languages at work, you can enter text, use voice input, listen to the translated result, and copy or share your translation in seconds.
-              </p>
-
-              <h2 style={{ fontSize: '20px', margin: '24px 0 8px' }}>Our Mission and Purpose</h2>
-              <p style={{ color: 'var(--muted)', marginBottom: '14px' }}>
-                Language barriers often slow down learning, daily conversations, and access to helpful information. Our goal is to provide a clean, distraction-free translation workspace where anyone can move smoothly between English and Urdu—as well as other supported languages—with clarity and confidence. Instead of cluttering the screen with complicated menus, we focus on putting essential language tools right where you need them.
-              </p>
-
-              <h2 style={{ fontSize: '20px', margin: '24px 0 8px' }}>Translation Features and Tools</h2>
-              <p style={{ color: 'var(--muted)', marginBottom: '14px' }}>
-                Language Translator brings multiple ways to work with text and speech into one unified workspace. You can type or paste sentences directly into the input box, swap source and target languages with a single click, and review your translation immediately. When typing is inconvenient, the microphone tool lets you speak naturally and convert your speech into text for instant translation.
-              </p>
-              <p style={{ color: 'var(--muted)', marginBottom: '14px' }}>
-                For printed signs, study notes, screenshots, or documents, you can capture a photo using your device camera or upload an existing image or plain text file. Built-in text extraction reads the visible words from images and translates them into your chosen language. Once your translation is ready, you can click the listen button to hear audio pronunciation, copy the result to your clipboard, or share it directly with others.
-              </p>
-
-              <h2 style={{ fontSize: '20px', margin: '24px 0 8px' }}>Who Uses This Translator</h2>
-              <p style={{ color: 'var(--muted)', marginBottom: '14px' }}>
-                This website is built for students practicing English and Urdu vocabulary, teachers preparing bilingual materials, travelers navigating new places, and families staying connected across generations. Professionals and everyday readers also rely on the tool to understand messages, articles, and everyday notes quickly without switching between multiple apps.
-              </p>
-
-              <h2 style={{ fontSize: '20px', margin: '24px 0 8px' }}>Designed for Every Device</h2>
-              <p style={{ color: 'var(--muted)', marginBottom: '14px' }}>
-                Language Translator works smoothly on mobile phones, tablets, laptops, and desktop computers. It includes light and dark display modes for comfortable reading at any time of day, and supports Progressive Web App (PWA) installation so you can launch it quickly from your home screen or desktop whenever you need a fast translation.
-              </p>
-              <p style={{ color: 'var(--muted)', marginBottom: '24px' }}>
-                We continuously maintain the interface to keep page loading fast, buttons easy to tap on touchscreens, and Urdu right-to-left typography clean and readable alongside English text. Whether you need a quick word lookup or help understanding a full paragraph, our focus remains on delivering an accurate, reliable, and free translation experience.
-              </p>
-            </article>
-          )}
-
-          {currentRoute === '/contact' && (
-            <article>
-              <h1 style={{ fontSize: '32px', margin: '0 0 16px' }}>Contact Us</h1>
-              <p style={{ color: 'var(--muted)', marginBottom: '14px' }}>
-                If you have any questions, feedback, suggestions, or problems while using the translator, please feel free to contact us. We welcome messages from visitors and appreciate hearing how we can make the translation experience clearer, faster, and more reliable for everyone.
-              </p>
-              <p style={{ color: 'var(--muted)', marginBottom: '18px' }}>
-                Email: <a href="mailto:Azizme12345@gmail.com" style={{ color: 'var(--green)', fontWeight: 650, textDecoration: 'none' }}>Azizme12345@gmail.com</a>
-              </p>
-
-              <h2 style={{ fontSize: '20px', margin: '24px 0 8px' }}>What You Can Reach Out About</h2>
-              <p style={{ color: 'var(--muted)', marginBottom: '14px' }}>
-                You can email us regarding any part of the Language Translator website. Common reasons visitors write to us include reporting a technical issue with text, voice, camera, image, or file translation, sharing feedback about English to Urdu or Urdu to English translation quality, suggesting useful improvements or new language tools, and asking questions about our Privacy Policy or Terms of Service.
-              </p>
-
-              <h2 style={{ fontSize: '20px', margin: '24px 0 8px' }}>Helpful Details to Include in Your Message</h2>
-              <p style={{ color: 'var(--muted)', marginBottom: '14px' }}>
-                When reporting a problem or bug, sharing a few extra details helps us investigate and resolve the issue more quickly. If possible, please mention the device and browser you are using (for example, Chrome on Android, Safari on iPhone, or a desktop browser), which feature you were trying to use (such as typing, microphone speech input, camera capture, image upload, file upload, or audio playback), the source and target languages selected, and a brief description of what happened or any status message displayed on screen.
-              </p>
-
-              <h2 style={{ fontSize: '20px', margin: '24px 0 8px' }}>Quick Checks Before Sending a Support Request</h2>
-              <p style={{ color: 'var(--muted)', marginBottom: '14px' }}>
-                If the microphone button does not record your voice, check that your browser has permission to access your microphone and that no other app is using it. If an uploaded image does not extract text properly, try using a well-lit, sharp photo with clearly readable lettering. For file uploads, make sure you select either a supported image file or a plain text (.txt) file, and confirm you have an active internet connection before clicking Translate / Analyze. If audio playback does not start immediately, ensure your device volume is turned up and that silent mode is off on mobile phones.
-              </p>
-
-              <h2 style={{ fontSize: '20px', margin: '24px 0 8px' }}>Response Expectations and Privacy</h2>
-              <p style={{ color: 'var(--muted)', marginBottom: '14px' }}>
-                We review incoming emails regularly and aim to respond to support questions, bug reports, and general inquiries as promptly as possible, typically within a few business days depending on message volume. Your email address and message details are used only to respond to your inquiry and assist with troubleshooting.
-              </p>
-              <p style={{ color: 'var(--muted)', marginBottom: '24px' }}>
-                Please avoid sending sensitive personal documents, passwords, government identification numbers, or private financial details by email. Thank you for using Language Translator and helping us improve the service for English and Urdu speakers everywhere.
-              </p>
-            </article>
-          )}
-
-          {currentRoute === '/terms' && (
-            <article>
-              <h1 style={{ fontSize: '32px', margin: '0 0 16px' }}>Terms of Service</h1>
-              <p style={{ color: 'var(--muted)', marginBottom: '18px' }}>Last updated: November 12, 2026</p>
-              <p style={{ color: 'var(--muted)', marginBottom: '14px' }}>
-                Welcome to Language Translator. By accessing or using this website and its English to Urdu, Urdu to English, and multilingual translation tools, you agree to follow these Terms of Service. If you do not agree with any part of these terms, please discontinue using the website.
-              </p>
-
-              <h2 style={{ fontSize: '20px', margin: '24px 0 8px' }}>Free Service Provided "As Is"</h2>
-              <p style={{ color: 'var(--muted)', marginBottom: '14px' }}>
-                Language Translator is a free online service and is provided "as is" and "as available" without warranties of any kind, whether express or implied. We do not guarantee uninterrupted access, error-free operation, or that every feature will work identically on every browser, device, or network connection.
-              </p>
-
-              <h2 style={{ fontSize: '20px', margin: '24px 0 8px' }}>Translation Accuracy and User Responsibility</h2>
-              <p style={{ color: 'var(--muted)', marginBottom: '14px' }}>
-                Translations, speech transcriptions, image text extractions, and audio pronunciations are generated automatically using artificial intelligence and may not be 100% accurate. Automated translations can occasionally miss context, idioms, regional expressions, or technical phrasing. You are solely responsible for reviewing and verifying any output and for how you use the translations provided by this tool. This service should not be relied upon as a substitute for certified human translation in legal, medical, financial, immigration, or safety-critical matters.
-              </p>
-
-              <h2 style={{ fontSize: '20px', margin: '24px 0 8px' }}>Acceptable Use</h2>
-              <p style={{ color: 'var(--muted)', marginBottom: '14px' }}>
-                You agree to use Language Translator only for lawful personal, educational, or everyday communication purposes. You must not misuse the service by attempting to disrupt our servers, bypass rate limits, send automated bulk scraping traffic, or upload unlawful, harmful, or malicious content through text, audio, image, or file inputs.
-              </p>
-
-              <h2 style={{ fontSize: '20px', margin: '24px 0 8px' }}>Third-Party Services and Advertisements</h2>
-              <p style={{ color: 'var(--muted)', marginBottom: '14px' }}>
-                Our translation and media processing features rely on third-party AI technology, and the website may display advertisements served by Google AdSense. Your interactions with external links or third-party services are governed by the respective terms and privacy policies of those providers.
-              </p>
-
-              <h2 style={{ fontSize: '20px', margin: '24px 0 8px' }}>Service Changes and Availability</h2>
-              <p style={{ color: 'var(--muted)', marginBottom: '14px' }}>
-                We reserve the right to modify, update, suspend, or discontinue the service or any of its features at any time without prior notice. We may also update these Terms of Service periodically, and continued use of the website after updates constitutes acceptance of the revised terms.
-              </p>
-
-              <h2 style={{ fontSize: '20px', margin: '24px 0 8px' }}>Limitation of Liability</h2>
-              <p style={{ color: 'var(--muted)', marginBottom: '14px' }}>
-                To the fullest extent permitted by applicable law, Language Translator and its operators shall not be liable for any direct, indirect, incidental, or consequential damages resulting from your use of, or inability to use, the website or any translated text, transcription, or audio output generated by the service. You use the website at your own discretion and risk.
-              </p>
-
-              <h2 style={{ fontSize: '20px', margin: '24px 0 8px' }}>Contact</h2>
-              <p style={{ color: 'var(--muted)', marginBottom: '24px' }}>
-                If you have questions about these Terms of Service, please contact us at{' '}
-                <a href="mailto:Azizme12345@gmail.com" style={{ color: 'var(--green)', fontWeight: 650, textDecoration: 'none' }}>Azizme12345@gmail.com</a>.
-              </p>
-            </article>
-          )}
-
-          {currentRoute === '/privacy-policy' && (
-            <article>
-              <h1 style={{ fontSize: '32px', margin: '0 0 16px' }}>Privacy Policy</h1>
-              <p style={{ color: 'var(--muted)', marginBottom: '18px' }}>Last updated: November 12, 2026</p>
-              <p style={{ color: 'var(--muted)', marginBottom: '14px' }}>
-                Your privacy matters to us. This Privacy Policy explains what information is processed when you visit and use Language Translator, how that information is handled to deliver translations and voice features, and how third-party services such as Google Gemini AI and Google AdSense operate on this website.
-              </p>
-
-              <h2 style={{ fontSize: '20px', margin: '24px 0 8px' }}>What information is collected or processed</h2>
-              <p style={{ color: 'var(--muted)', marginBottom: '14px' }}>
-                When you use the translator, any text you type or paste into the workspace, audio recorded from your microphone, photos taken with your camera, or uploaded image and plain text (.txt) files are processed solely to perform your requested translation, speech recognition, image text extraction, or text-to-speech playback. Text files selected from your device are read locally in your browser before the text is sent for translation. In your browser, localStorage is only used to save your light or dark theme preference and an optional custom API key if you choose to enter one. We do not require account sign-ups, names, or passwords to use the translator.
-              </p>
-
-              <h2 style={{ fontSize: '20px', margin: '24px 0 8px' }}>How the information is used</h2>
-              <p style={{ color: 'var(--muted)', marginBottom: '14px' }}>
-                Your submitted text, audio recordings, and images are transmitted securely to our backend translation endpoints (/api/translate, /api/transcribe, /api/analyze-image, and /api/tts), which use the Google Gemini API to transcribe spoken words, extract readable text from images, translate content between languages, and generate audio pronunciation. We do not permanently store your translated text, voice recordings, or uploaded images in a user database on our servers.
-              </p>
-
-              <h2 style={{ fontSize: '20px', margin: '24px 0 8px' }}>Third-party services</h2>
-              <p style={{ color: 'var(--muted)', marginBottom: '14px' }}>
-                We use Google Gemini AI to power translation, speech transcription, image OCR extraction, and text-to-speech audio generation. We also use Google AdSense to display advertisements that help keep this tool free to use. Google and its advertising partners may use cookies or similar technologies to serve ads based on your prior visits to this website or other websites on the internet. You can learn more about how Google uses data for advertising at{' '}
-                <a href="https://policies.google.com/technologies/ads" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--green)', textDecoration: 'underline' }}>
-                  https://policies.google.com/technologies/ads
-                </a>.
-              </p>
-
-              <h2 style={{ fontSize: '20px', margin: '24px 0 8px' }}>Cookies and advertising choices</h2>
-              <p style={{ color: 'var(--muted)', marginBottom: '14px' }}>
-                Third-party vendors, including Google, use cookies to serve ads based on a user's prior visits to this website or other websites. You may opt out of personalized advertising at any time by visiting Google Ads Settings or by adjusting cookie preferences directly in your web browser settings.
-              </p>
-
-              <h2 style={{ fontSize: '20px', margin: '24px 0 8px' }}>Data security and user precautions</h2>
-              <p style={{ color: 'var(--muted)', marginBottom: '14px' }}>
-                All translation requests are handled over standard web connections, and we limit processing to what is needed to fulfill each request. Because online translation relies on external processing, we recommend that you avoid submitting highly confidential personal, medical, or financial information.
-              </p>
-
-              <h2 style={{ fontSize: '20px', margin: '24px 0 8px' }}>Children's privacy</h2>
-              <p style={{ color: 'var(--muted)', marginBottom: '14px' }}>
-                This service is not intended for children under 13 years of age, and we do not knowingly collect personal information from children under 13.
-              </p>
-
-              <h2 style={{ fontSize: '20px', margin: '24px 0 8px' }}>Changes to this policy</h2>
-              <p style={{ color: 'var(--muted)', marginBottom: '14px' }}>
-                We may update this Privacy Policy from time to time to reflect improvements to the website or legal requirements. Any changes will be posted on this page with an updated revision date.
-              </p>
-
-              <h2 style={{ fontSize: '20px', margin: '24px 0 8px' }}>Contact</h2>
-              <p style={{ color: 'var(--muted)', marginBottom: '24px' }}>
-                If you have questions or concerns about this Privacy Policy, please contact us at{' '}
-                <a href="mailto:Azizme12345@gmail.com" style={{ color: 'var(--green)', fontWeight: 650, textDecoration: 'none' }}>Azizme12345@gmail.com</a>.
-              </p>
-            </article>
-          )}
-
-          <p style={{ marginTop: '24px' }}>
-            <a
-              href="/"
-              onClick={(e) => {
-                e.preventDefault();
-                navigate('/');
-              }}
-              style={{ color: 'var(--green)', fontWeight: 650, textDecoration: 'none' }}
-            >
-              ← Back to Translator Home
-            </a>
-          </p>
-        </main>
-
-        <footer className="footer">
-          <div>
-            <strong>Language Translator</strong> · Translate · Type · Listen · Connect
-          </div>
-          <nav aria-label="Footer navigation" style={{ marginTop: '10px', display: 'flex', justifyContent: 'center', gap: '18px', flexWrap: 'wrap' }}>
-            <a href="/about" onClick={(e) => { e.preventDefault(); navigate('/about'); }} style={{ color: 'inherit', textDecoration: 'none' }}>About Us</a>
-            <a href="/contact" onClick={(e) => { e.preventDefault(); navigate('/contact'); }} style={{ color: 'inherit', textDecoration: 'none' }}>Contact Us</a>
-            <a href="/privacy-policy" onClick={(e) => { e.preventDefault(); navigate('/privacy-policy'); }} style={{ color: 'inherit', textDecoration: 'none' }}>Privacy Policy</a>
-            <a href="/terms" onClick={(e) => { e.preventDefault(); navigate('/terms'); }} style={{ color: 'inherit', textDecoration: 'none' }}>Terms of Service</a>
-          </nav>
-        </footer>
-      </div>
-    );
-  }
+  const isHomeRoute = !isInfoPage;
+  const isPlaceholderResult = !resultText || resultText === DEFAULT_RESULT_PLACEHOLDER;
+  const displayedResultText = isPlaceholderResult ? t.resultPlaceholder : resultText;
 
   return (
     <>
       <div className="app" id="home">
         <header className="topbar">
-          <div className="logo" aria-hidden="true">A文</div>
+          <a
+            href="/"
+            className="logo"
+            aria-label="Language Translator Home"
+            onClick={(e) => {
+              e.preventDefault();
+              navigate('/');
+            }}
+          >
+            A文
+          </a>
           <div className="brand">
             <strong>Language Translator</strong>
-            <span>Translate · Type · Listen · Connect</span>
           </div>
           <nav className="webnav" aria-label="Main navigation">
-            <a href="/" onClick={(e) => { e.preventDefault(); navigate('/'); }}>Home</a>
-            <a href="/about" onClick={(e) => { e.preventDefault(); navigate('/about'); }}>About Us</a>
-            <a href="/contact" onClick={(e) => { e.preventDefault(); navigate('/contact'); }}>Contact Us</a>
-            <a href="/privacy-policy" onClick={(e) => { e.preventDefault(); navigate('/privacy-policy'); }}>Privacy Policy</a>
-            <a href="/terms" onClick={(e) => { e.preventDefault(); navigate('/terms'); }}>Terms of Service</a>
+            <a
+              href="/"
+              className={isHomeRoute ? 'active' : undefined}
+              onClick={(e) => {
+                e.preventDefault();
+                navigate('/');
+              }}
+            >
+              {t.home}
+            </a>
+            <a
+              href="/about"
+              className={currentRoute === '/about' ? 'active' : undefined}
+              onClick={(e) => {
+                e.preventDefault();
+                navigate('/about');
+              }}
+            >
+              {t.about}
+            </a>
+            <a
+              href="/contact"
+              className={currentRoute === '/contact' ? 'active' : undefined}
+              onClick={(e) => {
+                e.preventDefault();
+                navigate('/contact');
+              }}
+            >
+              {t.contact}
+            </a>
+            <a
+              href="/privacy-policy"
+              className={currentRoute === '/privacy-policy' ? 'active' : undefined}
+              onClick={(e) => {
+                e.preventDefault();
+                navigate('/privacy-policy');
+              }}
+            >
+              {t.privacy}
+            </a>
+            <a
+              href="/terms"
+              className={currentRoute === '/terms' ? 'active' : undefined}
+              onClick={(e) => {
+                e.preventDefault();
+                navigate('/terms');
+              }}
+            >
+              {t.terms}
+            </a>
           </nav>
           <button
             className="iconbtn"
@@ -983,10 +1057,7 @@ export default function App() {
             aria-label="Toggle light and dark mode"
             title="Toggle theme"
           >
-            <svg viewBox="0 0 24 24">
-              <circle cx="12" cy="12" r="4" />
-              <path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42" />
-            </svg>
+            {isDarkMode ? <Sun size={18} strokeWidth={2} /> : <Moon size={18} strokeWidth={2} />}
           </button>
           <button
             className="menu"
@@ -995,430 +1066,492 @@ export default function App() {
             aria-label="Open settings"
             title="Settings"
           >
-            ☰
+            <Menu size={18} strokeWidth={2} />
           </button>
         </header>
 
-        <section className="hero">
-          <div>
-            <h1>Translate naturally.<br />Connect with everyone.</h1>
-            <p>Translate text between languages with a simple, clear workspace. Type, listen, or prepare an image for translation.</p>
-            <div className="chips">
-              <span className="chip">⚡ Simple to use</span>
-              <span className="chip">◆ Multiple languages</span>
-              <span className="chip">◎ Text, voice & image tools</span>
+        <main className="app-main">
+          {isInfoPage ? (
+            <div className="info-wrap">
+              {currentRoute === '/about' && (
+                <article className="info-article">
+                  <h1>About Us</h1>
+                  <p>
+                    Language Translator is a free online English to Urdu and Urdu to English translation tool designed for clear, everyday communication. You can translate typed or pasted text, spoken words via microphone, camera photos, uploaded images, and plain text files directly in your browser.
+                  </p>
+                  <p>
+                    After translating, you can listen to the result, copy it to your clipboard, or share it instantly across mobile phones, tablets, and desktop computers.
+                  </p>
+                </article>
+              )}
+
+              {currentRoute === '/contact' && (
+                <article className="info-article">
+                  <h1>Contact Us</h1>
+                  <p>
+                    If you have questions, feedback, or encounter an issue while using the translator, please reach out by email.
+                  </p>
+                  <p>
+                    Email:{' '}
+                    <a href="mailto:Azizme12345@gmail.com" className="info-link">
+                      Azizme12345@gmail.com
+                    </a>
+                  </p>
+                  <p>
+                    When reporting an issue, please include your browser, device type, selected languages, and the feature you were using (text, voice, camera, image, file, or audio playback).
+                  </p>
+                </article>
+              )}
+
+              {currentRoute === '/terms' && (
+                <article className="info-article">
+                  <h1>Terms of Service</h1>
+                  <p className="info-meta">Last updated: November 12, 2026</p>
+                  <p>
+                    Language Translator is a free online service provided "as is" and "as available" without warranties of any kind.
+                  </p>
+                  <h2>Translation Accuracy and Responsibility</h2>
+                  <p>
+                    Translations, speech transcriptions, image text extractions, and audio outputs are generated automatically and may not be 100% accurate. You are solely responsible for verifying and using any translated content, and this tool should not replace certified human translation for legal, medical, or official matters.
+                  </p>
+                  <h2>Acceptable Use and Availability</h2>
+                  <p>
+                    You agree to use this service only for lawful purposes and not to abuse, overload, or disrupt the platform. We reserve the right to modify, suspend, or discontinue any part of the service at any time without prior notice.
+                  </p>
+                  <h2>Contact</h2>
+                  <p>
+                    Questions about these terms can be sent to{' '}
+                    <a href="mailto:Azizme12345@gmail.com" className="info-link">
+                      Azizme12345@gmail.com
+                    </a>.
+                  </p>
+                </article>
+              )}
+
+              {currentRoute === '/privacy-policy' && (
+                <article className="info-article">
+                  <h1>Privacy Policy</h1>
+                  <p className="info-meta">Last updated: November 12, 2026</p>
+
+                  <h2>Information Processed</h2>
+                  <p>
+                    Text you type or paste, microphone audio, camera photos, and uploaded image or plain text (.txt) files are processed solely to perform your requested translation, transcription, text extraction, or audio playback. Plain text files are read locally in your browser before the text is sent for translation. In your browser, localStorage only stores your theme preference and selected app language.
+                  </p>
+
+                  <h2>How Information Is Used</h2>
+                  <p>
+                    Submitted content is sent to our backend translation endpoints (/api/translate, /api/transcribe, /api/analyze-image, and /api/tts), which use the Google Gemini API to return your translation or audio output. We do not permanently store your submitted text, audio, or images on our servers.
+                  </p>
+
+                  <h2>Third-Party Services and Cookies</h2>
+                  <p>
+                    We use Google Gemini AI for translation and media processing, and Google AdSense to display advertisements. Google and its partners may use cookies to serve ads based on your prior visits to this or other websites. Learn more at{' '}
+                    <a
+                      href="https://policies.google.com/technologies/ads"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="info-link"
+                    >
+                      https://policies.google.com/technologies/ads
+                    </a>. You can opt out of personalized ads via Google Ads Settings or your browser settings.
+                  </p>
+
+                  <h2>Children's Privacy</h2>
+                  <p>
+                    This service is not intended for children under 13 years of age, and we do not knowingly collect personal information from children under 13.
+                  </p>
+
+                  <h2>Changes and Contact</h2>
+                  <p>
+                    We may update this Privacy Policy periodically with a revised date on this page. For privacy questions, contact{' '}
+                    <a href="mailto:Azizme12345@gmail.com" className="info-link">
+                      Azizme12345@gmail.com
+                    </a>.
+                  </p>
+                </article>
+              )}
+
+              <p style={{ marginTop: '28px' }}>
+                <a
+                  href="/"
+                  className="info-link"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    navigate('/');
+                  }}
+                >
+                  ← Back to Translator
+                </a>
+              </p>
             </div>
-          </div>
-          <div className="hero-art" aria-hidden="true">
-            <div className="language-tile">Hello <span>English</span></div>
-            <div style={{ fontSize: '28px', color: 'var(--green)', padding: '0 15px', position: 'relative', zIndex: 1 }}>⇄</div>
-            <div className="language-tile">سلام <span>Urdu</span></div>
-          </div>
-        </section>
-
-        <main>
-          <div className="translator-wrap" id="translator">
-            <div className="translator">
-              <div className="translator-heading">
-                <div>
-                  <h2>Online Language Translator</h2>
-                  <p>Choose languages and enter the text you want to translate.</p>
-                </div>
+          ) : (
+            <div className="translator-wrap" id="translator">
+              <div className="workspace-head">
+                <h1>{t.workspaceTitle}</h1>
               </div>
 
-              <div className="languages">
-                <select
-                  id="from"
-                  aria-label="Source language"
-                  value={fromLang}
-                  onChange={(e) => setFromLang(e.target.value)}
-                >
-                  <option>English</option>
-                  <option>Urdu</option>
-                  <option>Hindi</option>
-                  <option>Punjabi</option>
-                  <option>Arabic</option>
-                  <option>French</option>
-                  <option>Spanish</option>
-                </select>
+              <div className="translator">
+                <div className="languages">
+                  <select
+                    id="from"
+                    aria-label="Source language"
+                    value={fromLang}
+                    onChange={(e) => setFromLang(e.target.value)}
+                  >
+                    <option>English</option>
+                    <option>Urdu</option>
+                    <option>Hindi</option>
+                    <option>Punjabi</option>
+                    <option>Arabic</option>
+                    <option>French</option>
+                    <option>Spanish</option>
+                  </select>
+                  <button
+                    className="swap"
+                    id="swap"
+                    onClick={handleSwap}
+                    aria-label="Swap languages"
+                    title="Swap languages"
+                  >
+                    <ArrowLeftRight size={18} strokeWidth={2} />
+                  </button>
+                  <select
+                    id="to"
+                    aria-label="Target language"
+                    value={toLang}
+                    onChange={(e) => setToLang(e.target.value)}
+                  >
+                    <option>Urdu</option>
+                    <option>English</option>
+                    <option>Hindi</option>
+                    <option>Punjabi</option>
+                    <option>Arabic</option>
+                    <option>French</option>
+                    <option>Spanish</option>
+                  </select>
+                </div>
+
+                <section className="pane">
+                  <textarea
+                    ref={sourceTextareaRef}
+                    id="source"
+                    dir={getTextDirection(fromLang)}
+                    lang={fromLang === 'Urdu' ? 'ur' : fromLang === 'Arabic' ? 'ar' : undefined}
+                    className={RTL_LANGUAGES.has(fromLang) ? 'rtl-script' : undefined}
+                    placeholder={t.sourcePlaceholder}
+                    aria-label="Text to translate"
+                    value={sourceText}
+                    onChange={(e) => setSourceText(e.target.value)}
+                  />
+                  <div className="toolrow">
+                    <button
+                      className={`tool${isListening ? ' listening' : ''}`}
+                      id="mic"
+                      onClick={handleMic}
+                      title="Speech input"
+                    >
+                      <Mic size={16} strokeWidth={2} />
+                      <span>{isListening ? t.listening : t.mic}</span>
+                    </button>
+
+                    <button
+                      className="tool"
+                      id="camera"
+                      onClick={() => {
+                        const input = document.createElement('input');
+                        input.type = 'file';
+                        input.accept = 'image/*';
+                        input.capture = 'environment';
+                        input.onchange = (e: Event) => {
+                          const target = e.target as HTMLInputElement | null;
+                          const file = target?.files?.[0];
+                          if (file) {
+                            handleProcessImage(file);
+                          }
+                        };
+                        input.click();
+                      }}
+                      title="Camera"
+                    >
+                      <Camera size={16} strokeWidth={2} />
+                      <span>{t.camera}</span>
+                    </button>
+
+                    <button
+                      className="tool"
+                      id="image"
+                      onClick={() => imageFileInputRef.current?.click()}
+                      title="Choose image"
+                    >
+                      <ImageIcon size={16} strokeWidth={2} />
+                      <span>{t.image}</span>
+                    </button>
+
+                    <button
+                      className="tool"
+                      id="file"
+                      onClick={() => anyFileInputRef.current?.click()}
+                      title="Upload file"
+                    >
+                      <FileText size={16} strokeWidth={2} />
+                      <span>{t.file}</span>
+                    </button>
+
+                    <button
+                      className="tool"
+                      id="paste"
+                      onClick={handlePaste}
+                      title="Paste from clipboard"
+                    >
+                      <ClipboardPaste size={16} strokeWidth={2} />
+                      <span>{t.paste}</span>
+                    </button>
+
+                    <button className="tool clear" id="clear" onClick={handleClear}>
+                      {t.clear}
+                    </button>
+
+                    <input
+                      type="file"
+                      id="imageFile"
+                      ref={imageFileInputRef}
+                      accept="image/*"
+                      onChange={handleImageFileChange}
+                    />
+                    <input
+                      type="file"
+                      id="anyFile"
+                      ref={anyFileInputRef}
+                      accept="image/*,.txt"
+                      onChange={handleAnyFileChange}
+                    />
+                  </div>
+                </section>
+
                 <button
-                  className="swap"
-                  id="swap"
-                  onClick={handleSwap}
-                  aria-label="Swap languages"
-                  title="Swap languages"
+                  className="primary"
+                  id="translate"
+                  onClick={handleTranslate}
+                  disabled={isTranslating}
                 >
-                  ⇄
+                  {isTranslating ? t.translatingBtn : t.translateBtn}
                 </button>
-                <select
-                  id="to"
-                  aria-label="Target language"
-                  value={toLang}
-                  onChange={(e) => setToLang(e.target.value)}
-                >
-                  <option>Urdu</option>
-                  <option>English</option>
-                  <option>Hindi</option>
-                  <option>Punjabi</option>
-                  <option>Arabic</option>
-                  <option>French</option>
-                  <option>Spanish</option>
-                </select>
+
+                <section className="panel">
+                  <div className="resulthead">
+                    <strong>{t.translationHeading}</strong>
+                    <div className="resulttools">
+                      <button
+                        className={`iconbtn${isPlayingAudio ? ' active' : ''}`}
+                        id="listen"
+                        onClick={handleListen}
+                        title="Listen to result"
+                        aria-label="Listen"
+                      >
+                        <Volume2 size={18} strokeWidth={2} />
+                      </button>
+                      <button
+                        className="iconbtn"
+                        id="copy"
+                        onClick={handleCopy}
+                        title="Copy result"
+                        aria-label="Copy"
+                      >
+                        <Copy size={18} strokeWidth={2} />
+                      </button>
+                      <button
+                        className="iconbtn"
+                        id="share"
+                        onClick={handleShare}
+                        title="Share result"
+                        aria-label="Share"
+                      >
+                        <Share2 size={18} strokeWidth={2} />
+                      </button>
+                    </div>
+                  </div>
+                  <div
+                    className={`resulttext${isPlaceholderResult ? ' placeholder' : ''}${
+                      !isPlaceholderResult && RTL_LANGUAGES.has(toLang) ? ' rtl-script' : ''
+                    }`}
+                    id="result"
+                    dir={isPlaceholderResult ? 'ltr' : getTextDirection(toLang)}
+                    lang={
+                      !isPlaceholderResult && (toLang === 'Urdu' || toLang === 'Arabic')
+                        ? toLang === 'Urdu'
+                          ? 'ur'
+                          : 'ar'
+                        : undefined
+                    }
+                  >
+                    {displayedResultText}
+                  </div>
+                </section>
+
+                {statusText ? (
+                  <div className="status" id="status" role="status">
+                    {statusText}
+                  </div>
+                ) : null}
               </div>
 
-              <section className="pane">
-                <textarea
-                  id="source"
-                  placeholder="Type or paste text here…"
-                  aria-label="Text to translate"
-                  value={sourceText}
-                  onChange={(e) => setSourceText(e.target.value)}
-                />
-                <div className="toolrow">
-                  <button
-                    className="tool"
-                    id="mic"
-                    onClick={handleMic}
-                    title="Speech input"
-                    style={isListening ? { borderColor: 'var(--green)', color: 'var(--green)', background: '#168f7020' } : undefined}
-                  >
-                    <svg viewBox="0 0 24 24">
-                      <rect x="9" y="2" width="6" height="12" rx="3" />
-                      <path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-4 0h8" />
-                    </svg>
-                    <span>{isListening ? 'Listening…' : 'Mic'}</span>
-                  </button>
-
-                  <button
-                    className="tool"
-                    id="camera"
-                    onClick={() => {
-                      const input = document.createElement('input');
-                      input.type = 'file';
-                      input.accept = 'image/*';
-                      input.capture = 'environment';
-                      input.onchange = (e: any) => handleProcessImage(e.target.files[0]);
-                      input.click();
-                    }}
-                    title="Camera"
-                  >
-                    <svg viewBox="0 0 24 24">
-                      <path d="M4 7h3l2-3h6l2 3h3a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Z" />
-                      <circle cx="12" cy="13" r="4" />
-                    </svg>
-                    <span>Camera</span>
-                  </button>
-
-                  <button
-                    className="tool"
-                    id="image"
-                    onClick={() => imageFileInputRef.current?.click()}
-                    title="Choose image"
-                  >
-                    <svg viewBox="0 0 24 24">
-                      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z" />
-                      <path d="M14 2v6h6M8 13h8M8 17h8" />
-                    </svg>
-                    <span>Image</span>
-                  </button>
-
-                  <button
-                    className="tool"
-                    id="file"
-                    onClick={() => anyFileInputRef.current?.click()}
-                    title="Upload file"
-                  >
-                    <svg viewBox="0 0 24 24">
-                      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z" />
-                      <path d="M14 2v6h6M8 13h8M8 17h8" />
-                    </svg>
-                    <span>File</span>
-                  </button>
-
-                  <button
-                    className="tool"
-                    id="paste"
-                    onClick={handlePaste}
-                    title="Paste from clipboard"
-                  >
-                    <svg viewBox="0 0 24 24">
-                      <rect x="8" y="3" width="12" height="17" rx="2" />
-                      <path d="M16 3V2H6a2 2 0 0 0-2 2v14h4M11 8h6M11 12h6M11 16h4" />
-                    </svg>
-                    <span>Paste</span>
-                  </button>
-
-                  <button className="tool clear" id="clear" onClick={handleClear}>
-                    Clear
-                  </button>
-
-                  <input
-                    type="file"
-                    id="imageFile"
-                    ref={imageFileInputRef}
-                    accept="image/*"
-                    onChange={handleImageFileChange}
-                  />
-                  <input
-                    type="file"
-                    id="anyFile"
-                    ref={anyFileInputRef}
-                    accept="image/*,.txt"
-                    onChange={handleAnyFileChange}
-                  />
-                </div>
-              </section>
-
-              <button
-                className="primary"
-                id="translate"
-                onClick={handleTranslate}
-                disabled={isTranslating}
-              >
-                {isTranslating ? 'Translating…' : 'Translate / Analyze'}
-              </button>
-
-              <section className="panel" style={{ marginBottom: 0 }}>
-                <div className="resulthead">
-                  <strong>Translation result</strong>
-                  <div className="resulttools">
+              <div className="below-fold">
+                <section aria-label={t.quickToolsTitle}>
+                  <div className="section-head">
+                    <h2>{t.quickToolsTitle}</h2>
+                  </div>
+                  <div className="tools-grid">
                     <button
-                      className="iconbtn"
-                      id="listen"
-                      onClick={handleListen}
-                      title="Listen to result"
-                      aria-label="Listen"
+                      type="button"
+                      className="quick-card"
+                      onClick={() => {
+                        window.scrollTo({ top: 0, behavior: 'smooth' });
+                        handleMic();
+                      }}
                     >
-                      <svg viewBox="0 0 24 24">
-                        <path d="M4 10v4h4l5 4V6l-5 4H4Z" />
-                        <path d="M17 9a5 5 0 0 1 0 6m3-9a9 9 0 0 1 0 12" />
-                      </svg>
+                      <div className="quick-icon">
+                        <Mic size={18} strokeWidth={2} />
+                      </div>
+                      <strong>{t.toolVoiceTitle}</strong>
+                      <span>{t.toolVoiceDesc}</span>
                     </button>
+
                     <button
-                      className="iconbtn"
-                      id="copy"
-                      onClick={handleCopy}
-                      title="Copy result"
-                      aria-label="Copy"
+                      type="button"
+                      className="quick-card"
+                      onClick={() => imageFileInputRef.current?.click()}
                     >
-                      <svg viewBox="0 0 24 24">
-                        <rect x="8" y="8" width="13" height="13" rx="2" />
-                        <path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3" />
-                      </svg>
+                      <div className="quick-icon">
+                        <ImageIcon size={18} strokeWidth={2} />
+                      </div>
+                      <strong>{t.toolImageTitle}</strong>
+                      <span>{t.toolImageDesc}</span>
                     </button>
+
                     <button
-                      className="iconbtn"
-                      id="share"
-                      onClick={handleShare}
-                      title="Share result"
-                      aria-label="Share"
+                      type="button"
+                      className="quick-card"
+                      onClick={() => {
+                        const input = document.createElement('input');
+                        input.type = 'file';
+                        input.accept = 'image/*';
+                        input.capture = 'environment';
+                        input.onchange = (e: Event) => {
+                          const target = e.target as HTMLInputElement | null;
+                          const file = target?.files?.[0];
+                          if (file) {
+                            handleProcessImage(file);
+                          }
+                        };
+                        input.click();
+                      }}
                     >
-                      <svg viewBox="0 0 24 24">
-                        <circle cx="18" cy="5" r="3" />
-                        <circle cx="6" cy="12" r="3" />
-                        <circle cx="18" cy="19" r="3" />
-                        <path d="m8.7 10.7 6.6-4.4m-6.6 9 6.6 2.9" />
-                      </svg>
+                      <div className="quick-icon">
+                        <ScanText size={18} strokeWidth={2} />
+                      </div>
+                      <strong>{t.toolOcrTitle}</strong>
+                      <span>{t.toolOcrDesc}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      className="quick-card"
+                      onClick={() => {
+                        if (fromLang === 'Urdu' && toLang === 'English') {
+                          setFromLang('English');
+                          setToLang('Urdu');
+                        } else {
+                          setFromLang('Urdu');
+                          setToLang('English');
+                        }
+                        window.scrollTo({ top: 0, behavior: 'smooth' });
+                        sourceTextareaRef.current?.focus();
+                      }}
+                    >
+                      <div className="quick-icon">
+                        <Languages size={18} strokeWidth={2} />
+                      </div>
+                      <strong>{t.toolTypingTitle}</strong>
+                      <span>{t.toolTypingDesc}</span>
                     </button>
                   </div>
-                </div>
-                <div className="resulttext" id="result">
-                  {resultText}
-                </div>
-              </section>
+                </section>
 
-              <div className="status" id="status" role="status" style={{ marginTop: '12px' }}>
-                {statusText}
-              </div>
-            </div>
-          </div>
+                <section aria-label={t.popularLangsTitle}>
+                  <div className="section-head">
+                    <h2>{t.popularLangsTitle}</h2>
+                  </div>
+                  <div className="lang-grid">
+                    {POPULAR_LANGUAGES.map((lang) => {
+                      const isActive = toLang === lang.name || fromLang === lang.name;
+                      return (
+                        <button
+                          key={lang.code}
+                          type="button"
+                          className={`lang-chip${isActive ? ' active' : ''}`}
+                          onClick={() => {
+                            if (fromLang === lang.name) {
+                              handleSwap();
+                            } else {
+                              setToLang(lang.name);
+                            }
+                            window.scrollTo({ top: 0, behavior: 'smooth' });
+                            sourceTextareaRef.current?.focus();
+                          }}
+                        >
+                          <span className="lang-code" aria-hidden="true">
+                            {lang.code}
+                          </span>
+                          <span>{lang.name}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
 
-          <section className="quick" aria-label="Quick tools">
-            <button onClick={() => { setFromLang('English'); setToLang('Urdu'); window.scrollTo({ top: 0, behavior: 'smooth' }); }}>
-              <span className="qicon qgreen">🎙</span><span>Voice Translation</span>
-            </button>
-            <button onClick={() => { imageFileInputRef.current?.click(); }}>
-              <span className="qicon qpurple">📷</span><span>Image Translation</span>
-            </button>
-            <button onClick={() => { setSourceText('PDF Document translation support.'); window.scrollTo({ top: 0, behavior: 'smooth' }); }}>
-              <span className="qicon qred">▣</span><span>PDF Tools</span>
-            </button>
-            <button onClick={() => { setSourceText('Text formatting & cleanup.'); window.scrollTo({ top: 0, behavior: 'smooth' }); }}>
-              <span className="qicon qblue">⌨</span><span>Text Tools</span>
-            </button>
-          </section>
-
-          <section className="section" id="tools">
-            <div className="sectionhead">
-              <div>
-                <h2>Useful language tools</h2>
-                <p>Quick utilities to help with everyday text and documents.</p>
+                <section className="showcase-card" aria-label={t.demoHeading}>
+                  <div className="showcase-copy">
+                    <h2>{t.demoHeading}</h2>
+                    <p>{t.demoSubheading}</p>
+                  </div>
+                  <button
+                    type="button"
+                    className="demo-pair"
+                    onClick={() => {
+                      setFromLang('English');
+                      setToLang('Urdu');
+                      setSourceText('Hello');
+                      setResultText('سلام');
+                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                    }}
+                  >
+                    <div className="demo-side">
+                      <strong>Hello</strong>
+                      <span>English</span>
+                    </div>
+                    <div className="demo-arrow" aria-hidden="true">
+                      <ArrowLeftRight size={18} strokeWidth={2} />
+                    </div>
+                    <div className="demo-side" dir="rtl" lang="ur">
+                      <strong className="demo-urdu">سلام</strong>
+                      <span>Urdu</span>
+                    </div>
+                  </button>
+                </section>
               </div>
             </div>
-            <div className="toolsgrid">
-              <button className="toolcard" onClick={() => { setFromLang('Urdu'); setToLang('English'); window.scrollTo({ top: 0, behavior: 'smooth' }); }}>
-                <span className="toolicon qpurple">⌨</span>
-                <div>
-                  <strong>Urdu ↔ English Typing</strong>
-                  <small>Type in Urdu or English with ease</small>
-                </div>
-                <span className="arrow">›</span>
-              </button>
-              <button className="toolcard" onClick={() => { setSourceText('Text to image preview'); window.scrollTo({ top: 0, behavior: 'smooth' }); }}>
-                <span className="toolicon qred">▧</span>
-                <div>
-                  <strong>Text to Image</strong>
-                  <small>Preview tool & utilities</small>
-                </div>
-                <span className="arrow">›</span>
-              </button>
-              <button className="toolcard" onClick={() => { imageFileInputRef.current?.click(); }}>
-                <span className="toolicon qblue">A</span>
-                <div>
-                  <strong>Image to Text (OCR)</strong>
-                  <small>Extract text from images using Gemini Vision</small>
-                </div>
-                <span className="arrow">›</span>
-              </button>
-            </div>
-          </section>
-
-          <section className="section" id="languages">
-            <div className="sectionhead">
-              <h2>Popular Languages</h2>
-            </div>
-            <div className="chips">
-              <span className="chip">🇬🇧 English</span>
-              <span className="chip">🇵🇰 Urdu</span>
-              <span className="chip">🇸🇦 Arabic</span>
-              <span className="chip">🇨🇳 Chinese</span>
-              <span className="chip">🇰🇷 Korean</span>
-              <span className="chip">🇮🇳 Hindi</span>
-              <span className="chip">🟢 Punjabi</span>
-              <span className="chip">🇯🇵 Japanese</span>
-            </div>
-          </section>
-
-          <section className="section" id="about">
-            <div className="sectionhead">
-              <div>
-                <h2>Designed for clear communication</h2>
-                <p>A straightforward place to work with language, text and speech.</p>
-              </div>
-            </div>
-            <div className="info-grid">
-              <div className="info-card">
-                <h3>Easy language selection</h3>
-                <p>Select your source and target languages, then switch them whenever you need.</p>
-              </div>
-              <div className="info-card">
-                <h3>Text and voice tools</h3>
-                <p>Type text, use supported browser voice input, and listen to text where speech is available.</p>
-              </div>
-              <div className="info-card">
-                <h3>Simple, responsive layout</h3>
-                <p>Use the same clean interface on a mobile phone, tablet or desktop browser.</p>
-              </div>
-            </div>
-          </section>
-
-          <div
-            className="app-description"
-            style={{
-              maxWidth: '1160px',
-              margin: '0 auto 48px',
-              padding: '0 24px',
-              fontSize: '13px',
-              lineHeight: '1.6',
-              color: 'var(--muted)',
-            }}
-          >
-            <p style={{ margin: '0 0 10px' }}>
-              This is an online English and Urdu translator built for fast, everyday communication. You can type or paste text and get the translation instantly, or swap between English to Urdu, Urdu to English, and other popular languages in a single click. Press the microphone button to translate by speaking naturally, take a photo with your camera to read and translate printed text, or upload an image or plain text file directly from your device.
-            </p>
-            <p style={{ margin: 0 }}>
-              Once your translation appears, you can listen to clear audio pronunciation using the speaker button, copy the translated result to your clipboard with one tap, or share it with friends, classmates, and colleagues using the share button. Designed to run smoothly on mobile phones, tablets, and desktop computers with both light and dark modes, Language Translator makes reading, writing, and learning across languages effortless without requiring any account or download.
-            </p>
-          </div>
-          <section className="section" id="guide">
-            <div className="sectionhead">
-              <div>
-                <h2>How to use the English to Urdu Translator</h2>
-                <p>Follow these three simple steps to translate text or speech.</p>
-              </div>
-            </div>
-            <div className="info-grid">
-              <div className="info-card">
-                <h3>1. Type or speak</h3>
-                <p>Enter your text into the box, paste from your clipboard, or press the Mic button to speak naturally.</p>
-              </div>
-              <div className="info-card">
-                <h3>2. Check the result</h3>
-                <p>Click Translate / Analyze and review your accurate translation in the output panel right away.</p>
-              </div>
-              <div className="info-card">
-                <h3>3. Listen to the translation</h3>
-                <p>Press the speaker button to hear the translated text spoken aloud, or copy and share it anywhere.</p>
-              </div>
-            </div>
-          </section>
-
-          <section className="section" id="why-use">
-            <div className="sectionhead">
-              <div>
-                <h2>Why use this translator</h2>
-                <p>Built for everyday communication between English and Urdu.</p>
-              </div>
-            </div>
-            <div className="info-grid">
-              <div className="info-card">
-                <h3>Fast results</h3>
-                <p>Get instant translations for words, sentences, and uploaded text or images without waiting.</p>
-              </div>
-              <div className="info-card">
-                <h3>Simple to use</h3>
-                <p>A clean, distraction-free workspace that works smoothly on phones, tablets, and desktop browsers.</p>
-              </div>
-              <div className="info-card">
-                <h3>Completely free</h3>
-                <p>Translate text, voice, camera photos, and files online at no cost with no sign-up required.</p>
-              </div>
-            </div>
-          </section>
-
-          <section className="section" id="faq">
-            <div className="sectionhead">
-              <div>
-                <h2>Frequently asked questions</h2>
-                <p>Common questions about using Language Translator.</p>
-              </div>
-            </div>
-            <div className="info-grid">
-              <div className="info-card">
-                <h3>Is it free?</h3>
-                <p>Yes. Language Translator is completely free to use online for text, voice, image, and file translations.</p>
-              </div>
-              <div className="info-card">
-                <h3>Can I hear the translation?</h3>
-                <p>Yes. After translating, click the speaker icon in the result box to listen to the audio pronunciation.</p>
-              </div>
-              <div className="info-card">
-                <h3>Can I translate Urdu to English too?</h3>
-                <p>Yes. Use the swap button between the language selectors to switch from English to Urdu or Urdu to English anytime.</p>
-              </div>
-            </div>
-          </section>
+          )}
         </main>
 
         <footer className="footer">
           <div>
-            <strong>Language Translator</strong> · Translate · Type · Listen · Connect
+            <strong>Language Translator</strong>
           </div>
-          <nav aria-label="Footer navigation" style={{ marginTop: '10px', display: 'flex', justifyContent: 'center', gap: '18px', flexWrap: 'wrap' }}>
-            <a href="/about" onClick={(e) => { e.preventDefault(); navigate('/about'); }} style={{ color: 'inherit', textDecoration: 'none' }}>About Us</a>
-            <a href="/contact" onClick={(e) => { e.preventDefault(); navigate('/contact'); }} style={{ color: 'inherit', textDecoration: 'none' }}>Contact Us</a>
-            <a href="/privacy-policy" onClick={(e) => { e.preventDefault(); navigate('/privacy-policy'); }} style={{ color: 'inherit', textDecoration: 'none' }}>Privacy Policy</a>
-            <a href="/terms" onClick={(e) => { e.preventDefault(); navigate('/terms'); }} style={{ color: 'inherit', textDecoration: 'none' }}>Terms of Service</a>
+          <nav aria-label="Footer navigation" className="footer-nav">
+            <a href="/about" onClick={(e) => { e.preventDefault(); navigate('/about'); }}>{t.about}</a>
+            <a href="/contact" onClick={(e) => { e.preventDefault(); navigate('/contact'); }}>{t.contact}</a>
+            <a href="/privacy-policy" onClick={(e) => { e.preventDefault(); navigate('/privacy-policy'); }}>{t.privacy}</a>
+            <a href="/terms" onClick={(e) => { e.preventDefault(); navigate('/terms'); }}>{t.terms}</a>
           </nav>
         </footer>
       </div>
@@ -1434,19 +1567,19 @@ export default function App() {
       >
         <aside className="drawer">
           <div className="drawerhead">
-            <span>⚙ Settings</span>
+            <span>{t.settings}</span>
             <button
               className="iconbtn"
               id="close"
               onClick={() => setDrawerOpen(false)}
               aria-label="Close settings"
             >
-              ×
+              <X size={18} strokeWidth={2} />
             </button>
           </div>
 
           <label className="label" htmlFor="appLanguage">
-            App language
+            {t.appLanguageLabel}
           </label>
           <select
             id="appLanguage"
@@ -1458,25 +1591,12 @@ export default function App() {
             <option>Hindi</option>
           </select>
 
-          <label className="label">Install App (PWA)</label>
+          <label className="label">{t.installPwaLabel}</label>
           <button className="install" id="install" onClick={handleInstallClick}>
-            Install App
+            {t.installAppBtn}
           </button>
 
-          <label className="label">GitHub Integration</label>
-          <button
-            className="install"
-            id="githubSync"
-            onClick={() => {
-              window.open('https://github.com/azizme12345-bot/Language-translation-', '_blank');
-              setStatusText('Opened GitHub repository.');
-            }}
-            style={{ background: '#24292e' }}
-          >
-            Open GitHub Repository
-          </button>
-
-          <label className="label">Gemini AI Model Versions</label>
+          <label className="label">{t.modelLabel}</label>
           <div className="model-list" id="models">
             {MODEL_OPTIONS.map((m, idx) => (
               <button
@@ -1492,13 +1612,6 @@ export default function App() {
               </button>
             ))}
           </div>
-
-          <p className="note">
-            Your Google AI Studio Gemini API key is securely connected on the server.
-          </p>
-
-          <label className="label">App Info</label>
-          <div className="note">Language Translator · Connected & Functional</div>
         </aside>
       </div>
     </>

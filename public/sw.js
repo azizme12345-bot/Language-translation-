@@ -43,7 +43,7 @@ self.addEventListener('fetch', (event) => {
   // Network-first falling back to cache for HTML, Stale-while-revalidate for assets
   if (event.request.mode === 'navigate') {
     event.respondWith(
-      fetch(event.request).catch(() => caches.match('/index.html') || caches.match('/'))
+      fetch(event.request).catch(() => caches.match('/index.html').then((res) => res || caches.match('/')))
     );
     return;
   }

@@ -12,35 +12,207 @@ const __dirname = path.dirname(__filename);
 const app = express();
 const PORT = (process.env.PORT && process.env.PORT !== '8080') ? Number(process.env.PORT) : 3000;
 
-// Enable CORS for all incoming requests (Cloudflare, mobile apps, local dev)
-app.use((req, res, next) => {
-  res.header('Access-Control-Allow-Origin', '*');
-  res.header('Access-Control-Allow-Headers', 'Origin, X-Requested-With, Content-Type, Accept, x-gemini-api-key, Authorization');
-  res.header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
-  if (req.method === 'OPTIONS') {
-    return res.sendStatus(200);
+const ALLOWED_MODELS = [
+  'gemini-2.5-flash-lite',
+  'gemini-2.5-flash',
+  'gemini-3-flash-preview',
+] as const;
+
+const DEFAULT_MODEL = 'gemini-2.5-flash-lite';
+const TRANSCRIBE_MODEL = 'gemini-2.5-flash';
+const TTS_MODEL = 'gemini-2.5-flash-preview-tts';
+
+const STATIC_ALLOWED_ORIGINS = new Set<string>([
+  'https://language-translation.azizme12345.workers.dev',
+  'http://localhost:3000',
+  'http://127.0.0.1:3000',
+]);
+
+for (const envVal of [process.env.APP_URL, process.env.ALLOWED_ORIGIN]) {
+  if (envVal) {
+    for (const item of envVal.split(',')) {
+      const trimmed = item.trim().replace(/\/+$/, '');
+      if (trimmed) STATIC_ALLOWED_ORIGINS.add(trimmed);
+    }
   }
+}
+
+function isAllowedOrigin(origin?: string): boolean {
+  if (!origin) return false;
+  const normalized = origin.trim().replace(/\/+$/, '');
+  if (STATIC_ALLOWED_ORIGINS.has(normalized)) return true;
+
+  try {
+    const parsed = new URL(normalized);
+    if (parsed.protocol === 'https:') {
+      const host = parsed.hostname.toLowerCase();
+      if (host.endsWith('.run.app') || host.endsWith('.vercel.app')) {
+        return true;
+      }
+    }
+  } catch {
+    return false;
+  }
+
+  return false;
+}
+
+// Restrict CORS to allowed origins
+app.use((req, res, next) => {
+  const origin = req.headers.origin;
+  res.header('Vary', 'Origin');
+
+  if (origin && isAllowedOrigin(origin)) {
+    res.header('Access-Control-Allow-Origin', origin);
+    res.header('Access-Control-Allow-Headers', 'Origin, X-Requested-With, Content-Type, Accept, Authorization');
+    res.header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  }
+
+  if (req.method === 'OPTIONS') {
+    if (origin && !isAllowedOrigin(origin)) {
+      return res.sendStatus(403);
+    }
+    return res.sendStatus(204);
+  }
+
   next();
 });
 
-// Middleware to parse JSON payloads (allow up to 25MB for audio and image uploads)
+// Basic IP-based rate limiting for /api/* endpoints (60 requests per minute per IP)
+const RATE_LIMIT_WINDOW_MS = 60 * 1000;
+const RATE_LIMIT_MAX = 60;
+const rateLimitStore = new Map<string, { count: number; resetAt: number }>();
+
+function getClientIp(req: express.Request): string {
+  const forwarded = req.headers['x-forwarded-for'];
+  if (typeof forwarded === 'string' && forwarded.trim()) {
+    return forwarded.split(',')[0].trim();
+  }
+  return req.ip || req.socket.remoteAddress || 'unknown';
+}
+
+app.use('/api', (req, res, next) => {
+  const now = Date.now();
+  if (rateLimitStore.size > 1000) {
+    for (const [key, entry] of rateLimitStore.entries()) {
+      if (now > entry.resetAt) {
+        rateLimitStore.delete(key);
+      }
+    }
+  }
+
+  const ip = getClientIp(req);
+  const existing = rateLimitStore.get(ip);
+
+  if (!existing || now > existing.resetAt) {
+    rateLimitStore.set(ip, { count: 1, resetAt: now + RATE_LIMIT_WINDOW_MS });
+    return next();
+  }
+
+  if (existing.count >= RATE_LIMIT_MAX) {
+    const retryAfterSec = Math.max(1, Math.ceil((existing.resetAt - now) / 1000));
+    res.setHeader('Retry-After', String(retryAfterSec));
+    return res.status(429).json({
+      status: 'error',
+      error: 'Too many requests. Please wait a moment and try again.',
+      message: 'Too many requests. Please wait a moment and try again.',
+    });
+  }
+
+  existing.count += 1;
+  return next();
+});
+
+// Middleware to parse JSON payloads (allow up to 25MB for audio and 15MB image uploads)
 app.use(express.json({ limit: '25mb' }));
 
-// Helper to sanitize and obtain Gemini client
-function getGeminiClient(customApiKey?: string): GoogleGenAI {
-  const cleanedCustom = customApiKey?.trim()?.replace(/^["']|["']$/g, '');
-  const cleanedEnv = (process.env.GEMINI_API_KEY || process.env.API_KEY)?.trim()?.replace(/^["']|["']$/g, '');
+function isPlaceholderKey(val?: string): boolean {
+  if (!val) return true;
+  const trimmed = val.trim().replace(/^["']|["']$/g, '');
+  return !trimmed || trimmed === 'MY_GEMINI_API_KEY' || trimmed === 'YOUR_GEMINI_API_KEY';
+}
 
-  // Prefer custom key if it has a valid length (typically >= 25), otherwise use server env
-  let apiKey = (cleanedCustom && cleanedCustom.length >= 25) ? cleanedCustom : cleanedEnv;
-  if (!apiKey && cleanedCustom) {
-    apiKey = cleanedCustom;
+function getConfiguredApiKeys(): string[] {
+  const keys: string[] = [];
+  const envGemini = process.env.GEMINI_API_KEY?.trim()?.replace(/^["']|["']$/g, '');
+  const envApi = process.env.API_KEY?.trim()?.replace(/^["']|["']$/g, '');
+
+  if (!isPlaceholderKey(envGemini) && envGemini) {
+    keys.push(envGemini);
   }
-
-  if (!apiKey) {
-    throw new Error('GEMINI_API_KEY or API_KEY is not configured on the server. Please ensure your Gemini API key is configured.');
+  if (!isPlaceholderKey(envApi) && envApi && envApi !== envGemini) {
+    keys.push(envApi);
   }
+  return keys;
+}
 
+function resolveAllowedModel(model: unknown): string {
+  if (typeof model === 'string') {
+    const trimmed = model.trim();
+    if ((ALLOWED_MODELS as readonly string[]).includes(trimmed)) {
+      return trimmed;
+    }
+  }
+  return DEFAULT_MODEL;
+}
+
+function isApiKeyAuthError(err: any): boolean {
+  const msg = String(err?.message || err || '');
+  return (
+    msg.includes('API_KEY_INVALID') ||
+    msg.includes('API key not valid') ||
+    msg.includes('UNAUTHENTICATED') ||
+    msg.includes('ACCESS_TOKEN_TYPE_UNSUPPORTED') ||
+    msg.includes('PERMISSION_DENIED') ||
+    msg.includes('"code":401') ||
+    msg.includes('"code": 401')
+  );
+}
+
+function extractReadableError(err: any, fallback: string): string {
+  const raw = err?.message;
+  if (!raw || typeof raw !== 'string') return fallback;
+  try {
+    const jsonStart = raw.indexOf('{');
+    if (jsonStart !== -1) {
+      const parsed = JSON.parse(raw.slice(jsonStart));
+      if (parsed?.error?.message) return parsed.error.message;
+      if (parsed?.message) return parsed.message;
+    }
+  } catch {
+    // ignore JSON parse failure
+  }
+  return raw;
+}
+
+// Wrap raw 16-bit mono PCM audio in a standard 44-byte RIFF/WAV header
+function pcmToWavBase64(pcmBase64: string, sampleRate = 24000): string {
+  const pcmBuffer = Buffer.from(pcmBase64, 'base64');
+  const dataSize = pcmBuffer.length;
+  const numChannels = 1;
+  const bitDepth = 16;
+  const byteRate = (sampleRate * numChannels * bitDepth) / 8;
+  const blockAlign = (numChannels * bitDepth) / 8;
+
+  const header = Buffer.alloc(44);
+  header.write('RIFF', 0, 'ascii');
+  header.writeUInt32LE(36 + dataSize, 4);
+  header.write('WAVE', 8, 'ascii');
+  header.write('fmt ', 12, 'ascii');
+  header.writeUInt32LE(16, 16); // Subchunk1Size for PCM
+  header.writeUInt16LE(1, 20);  // AudioFormat 1 = PCM
+  header.writeUInt16LE(numChannels, 22);
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(byteRate, 28);
+  header.writeUInt16LE(blockAlign, 32);
+  header.writeUInt16LE(bitDepth, 34);
+  header.write('data', 36, 'ascii');
+  header.writeUInt32LE(dataSize, 40);
+
+  return Buffer.concat([header, pcmBuffer]).toString('base64');
+}
+
+function createGeminiClient(apiKey: string): GoogleGenAI {
   return new GoogleGenAI({
     apiKey,
     httpOptions: {
@@ -51,28 +223,25 @@ function getGeminiClient(customApiKey?: string): GoogleGenAI {
   });
 }
 
-// Fallback execution if custom API key has authorization error
-async function executeWithApiKeyFallback<T>(
-  customApiKey: string | undefined,
-  fn: (ai: GoogleGenAI) => Promise<T>
-): Promise<T> {
-  const ai = getGeminiClient(customApiKey);
-  try {
-    return await fn(ai);
-  } catch (err: any) {
-    const errMsg = err?.message || '';
-    const isKeyAuthError =
-      errMsg.includes('API_KEY_INVALID') ||
-      errMsg.includes('API key not valid') ||
-      errMsg.includes('PERMISSION_DENIED');
-
-    if (isKeyAuthError && customApiKey && process.env.GEMINI_API_KEY) {
-      console.warn('Custom API key rejected by API, falling back to server GEMINI_API_KEY...');
-      const serverAi = getGeminiClient(undefined);
-      return await fn(serverAi);
-    }
-    throw err;
+// Execute with primary and secondary server env keys if configured
+async function executeWithEnvKeyFallback<T>(fn: (ai: GoogleGenAI) => Promise<T>): Promise<T> {
+  const keys = getConfiguredApiKeys();
+  if (keys.length === 0) {
+    throw new Error('GEMINI_API_KEY is not configured. Please add a valid Gemini API key in Settings > Secrets.');
   }
+
+  let lastErr: any;
+  for (const key of keys) {
+    try {
+      return await fn(createGeminiClient(key));
+    } catch (err: any) {
+      lastErr = err;
+      if (!isApiKeyAuthError(err)) {
+        throw err;
+      }
+    }
+  }
+  throw lastErr;
 }
 
 // Track models that have temporary capacity issues (circuit breaker)
@@ -91,10 +260,6 @@ function isModelDegraded(model: string): boolean {
 function markModelDegraded(model: string, durationMs = 10 * 60 * 1000) {
   degradedModels.set(model, Date.now() + durationMs);
 }
-
-// Pre-mark models in 503 spike to prioritize healthy ones
-markModelDegraded('gemini-3.8-flash', 10 * 60 * 1000);
-markModelDegraded('gemini-flash-latest', 10 * 60 * 1000);
 
 // Single model call with internal timeout
 function callModelWithTimeout(
@@ -136,7 +301,7 @@ function callModelWithTimeout(
   });
 }
 
-// Generate content with resilient fallback across verified Gemini models
+// Generate content with resilient fallback across valid Gemini models
 async function generateWithFallback(
   ai: GoogleGenAI,
   preferredModel: string,
@@ -145,13 +310,7 @@ async function generateWithFallback(
 ) {
   const baseCandidates = [
     preferredModel,
-    'gemini-flash-lite-latest',
-    'gemini-3.5-flash-lite',
-    'gemini-3-flash-preview',
-    'gemini-3.5-transcribe',
-    'gemini-3.6-flash',
-    'gemini-3.5-flash',
-    'gemini-3.8-flash',
+    ...ALLOWED_MODELS,
   ];
 
   const uniqueModels = Array.from(new Set(baseCandidates.filter(Boolean)));
@@ -179,6 +338,9 @@ async function generateWithFallback(
       }
     } catch (err: any) {
       lastError = err;
+      if (isApiKeyAuthError(err)) {
+        throw err;
+      }
       const errMsg = err?.message || '';
       if (
         errMsg.includes('503') ||
@@ -201,7 +363,7 @@ async function generateWithFallback(
 app.get('/api/health', (_req, res) => {
   res.json({
     status: 'ok',
-    hasApiKey: Boolean(process.env.GEMINI_API_KEY),
+    hasApiKey: getConfiguredApiKeys().length > 0,
   });
 });
 
@@ -209,22 +371,21 @@ app.get('/api/health', (_req, res) => {
 app.post('/api/translate', async (req, res) => {
   try {
     const { text, from, to, model } = req.body;
-    const customApiKey = req.headers['x-gemini-api-key'] as string | undefined;
 
     if (!text || typeof text !== 'string' || !text.trim()) {
-      res.status(400).json({ error: 'Please enter text to translate.' });
+      res.status(400).json({ status: 'error', error: 'Please enter text to translate.' });
       return;
     }
 
-    const sourceLang = from || 'English';
-    const targetLang = to || 'Urdu';
+    const sourceLang = typeof from === 'string' && from.trim() ? from.trim() : 'English';
+    const targetLang = typeof to === 'string' && to.trim() ? to.trim() : 'Urdu';
 
     if (sourceLang.toLowerCase() === targetLang.toLowerCase()) {
-      res.json({ translation: text.trim() });
+      res.json({ status: 'success', translation: text.trim(), translatedText: text.trim() });
       return;
     }
 
-    const selectedModel = (typeof model === 'string' && model.trim()) ? model.trim() : 'gemini-3.6-flash';
+    const selectedModel = resolveAllowedModel(model);
 
     const systemInstruction = `You are a professional, accurate translator.
 Translate the text from ${sourceLang} to ${targetLang}.
@@ -232,12 +393,12 @@ Rules:
 1. Output ONLY the translated text. Do not add explanations, conversational remarks, intro/outro greetings, or surrounding quotes.
 2. Maintain the original tone, format, paragraph breaks, and punctuation accurately.`;
 
-    const response = await executeWithApiKeyFallback(customApiKey, (ai) =>
+    const response = await executeWithEnvKeyFallback((ai) =>
       generateWithFallback(ai, selectedModel, {
         contents: text.trim(),
         config: {
           systemInstruction,
-          temperature: 0.2,
+          temperature: 0.0,
         },
       })
     );
@@ -251,7 +412,7 @@ Rules:
         translation = parsed.translation;
       }
     } catch {
-      // It's plain text, use as is
+      // Plain text, use as is
     }
 
     if (!translation) {
@@ -262,29 +423,21 @@ Rules:
     res.json({ status: 'success', translation, translatedText: translation });
   } catch (err: any) {
     console.error('Translation error:', err);
-    let message = 'Failed to translate text. Please try again.';
-    try {
-      if (err?.message && err.message.startsWith('{')) {
-        const parsed = JSON.parse(err.message);
-        message = parsed?.error?.message || message;
-      } else if (err?.message) {
-        message = err.message;
-      }
-    } catch {
-      message = err?.message || message;
-    }
-    res.status(500).json({ status: 'error', error: message, message });
+    const isAuth = isApiKeyAuthError(err);
+    const message = isAuth
+      ? 'Invalid or missing Gemini API key on the server. Please check Settings > Secrets.'
+      : extractReadableError(err, 'Failed to translate text. Please try again.');
+    res.status(isAuth ? 401 : 500).json({ status: 'error', error: message, message });
   }
 });
 
-// Audio speech transcription endpoint (Gemini voice-to-text fallback)
+// Audio speech transcription endpoint
 app.post('/api/transcribe', async (req, res) => {
   try {
     const { audioBase64, mimeType, lang } = req.body;
-    const customApiKey = req.headers['x-gemini-api-key'] as string | undefined;
 
     if (!audioBase64 || typeof audioBase64 !== 'string') {
-      res.status(400).json({ error: 'No audio data provided.' });
+      res.status(400).json({ status: 'error', error: 'No audio data provided.' });
       return;
     }
 
@@ -297,7 +450,7 @@ app.post('/api/transcribe', async (req, res) => {
       cleanBase64 = parts[1];
     }
 
-    const language = lang || 'English';
+    const language = typeof lang === 'string' && lang.trim() ? lang.trim() : 'English';
 
     const promptText = `Listen to this spoken audio carefully.
 Transcribe the speech accurately in its original spoken language (${language}).
@@ -317,13 +470,16 @@ Rules:
       text: promptText,
     };
 
-    const response = await executeWithApiKeyFallback(customApiKey, (ai) =>
+    const response = await executeWithEnvKeyFallback((ai) =>
       generateWithFallback(
         ai,
-        'gemini-3.5-transcribe',
+        TRANSCRIBE_MODEL,
         {
           contents: {
             parts: [audioPart, textPart],
+          },
+          config: {
+            temperature: 0.0,
           },
         },
         25000
@@ -334,26 +490,18 @@ Rules:
     res.json({ status: 'success', transcript, translatedText: transcript });
   } catch (err: any) {
     console.error('Transcription error:', err);
-    let message = 'Failed to transcribe audio. Please try speaking again.';
-    try {
-      if (err?.message && err.message.startsWith('{')) {
-        const parsed = JSON.parse(err.message);
-        message = parsed?.error?.message || message;
-      } else if (err?.message) {
-        message = err.message;
-      }
-    } catch {
-      message = err?.message || message;
-    }
-    res.status(500).json({ status: 'error', error: message, message });
+    const isAuth = isApiKeyAuthError(err);
+    const message = isAuth
+      ? 'Invalid or missing Gemini API key on the server. Please check Settings > Secrets.'
+      : extractReadableError(err, 'Failed to transcribe audio. Please try speaking again.');
+    res.status(isAuth ? 401 : 500).json({ status: 'error', error: message, message });
   }
 });
 
-// Text-to-speech endpoint (Gemini Flash Lite TTS)
+// Text-to-speech endpoint (Gemini 2.5 Flash Preview TTS with WAV header wrapping)
 app.post('/api/tts', async (req, res) => {
   try {
     const { text } = req.body;
-    const customApiKey = req.headers['x-gemini-api-key'] as string | undefined;
 
     if (!text || typeof text !== 'string' || !text.trim()) {
       res.status(400).json({ status: 'error', error: 'No text provided for speech playback.', message: 'No text provided for speech playback.' });
@@ -362,16 +510,17 @@ app.post('/api/tts', async (req, res) => {
 
     const cleanText = text.trim();
 
-    const response = await executeWithApiKeyFallback(customApiKey, (ai) =>
-      ai.models.generateContent({
-        model: 'gemini-3.8-flash-lite-tts',
-        contents: [
+    const response = await executeWithEnvKeyFallback((ai) =>
+      callModelWithTimeout(
+        ai,
+        TTS_MODEL,
+        [
           {
             role: 'user',
             parts: [{ text: cleanText }],
           },
         ],
-        config: {
+        {
           responseModalities: ['AUDIO'],
           speechConfig: {
             voiceConfig: {
@@ -379,21 +528,31 @@ app.post('/api/tts', async (req, res) => {
             },
           },
         },
-      })
+        20000
+      )
     );
 
-    const base64Audio =
-      response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+    const inlineData = response.candidates?.[0]?.content?.parts?.[0]?.inlineData;
+    const rawAudio = inlineData?.data;
 
-    if (!base64Audio) {
+    if (!rawAudio) {
       res.status(500).json({ status: 'error', error: 'No audio generated by TTS model.', message: 'No audio generated by TTS model.' });
       return;
     }
 
-    res.json({ status: 'success', audioBase64: base64Audio, mimeType: 'audio/wav' });
+    const returnedMime = (inlineData?.mimeType || '').toLowerCase();
+    const audioBase64 = returnedMime.includes('wav')
+      ? rawAudio
+      : pcmToWavBase64(rawAudio, 24000);
+
+    res.json({ status: 'success', audioBase64, mimeType: 'audio/wav' });
   } catch (err: any) {
     console.error('TTS endpoint error:', err);
-    res.status(500).json({ status: 'error', error: err?.message || 'TTS generation failed', message: err?.message || 'TTS generation failed' });
+    const isAuth = isApiKeyAuthError(err);
+    const message = isAuth
+      ? 'Invalid or missing Gemini API key on the server. Please check Settings > Secrets.'
+      : extractReadableError(err, 'TTS generation failed');
+    res.status(isAuth ? 401 : 500).json({ status: 'error', error: message, message });
   }
 });
 
@@ -401,10 +560,9 @@ app.post('/api/tts', async (req, res) => {
 app.post('/api/analyze-image', async (req, res) => {
   try {
     const { imageBase64, mimeType, from, to, model } = req.body;
-    const customApiKey = req.headers['x-gemini-api-key'] as string | undefined;
 
     if (!imageBase64 || typeof imageBase64 !== 'string') {
-      res.status(400).json({ error: 'No image data provided.' });
+      res.status(400).json({ status: 'error', error: 'No image data provided.' });
       return;
     }
 
@@ -417,9 +575,9 @@ app.post('/api/analyze-image', async (req, res) => {
       cleanBase64 = parts[1];
     }
 
-    const selectedModel = (typeof model === 'string' && model.trim()) ? model.trim() : 'gemini-3.6-flash';
-    const sourceLang = from || 'English';
-    const targetLang = to || 'Urdu';
+    const selectedModel = resolveAllowedModel(model);
+    const sourceLang = typeof from === 'string' && from.trim() ? from.trim() : 'English';
+    const targetLang = typeof to === 'string' && to.trim() ? to.trim() : 'Urdu';
 
     const promptText = `Inspect this image carefully:
 1. Detect and extract all visible text from the image in its original language.
@@ -443,7 +601,7 @@ Return a valid JSON object matching this schema:
       text: promptText,
     };
 
-    const response = await executeWithApiKeyFallback(customApiKey, (ai) =>
+    const response = await executeWithEnvKeyFallback((ai) =>
       generateWithFallback(
         ai,
         selectedModel,
@@ -474,24 +632,27 @@ Return a valid JSON object matching this schema:
     }
 
     res.json({
+      status: 'success',
       extractedText,
       translatedText,
     });
   } catch (err: any) {
     console.error('Image analysis error:', err);
-    let message = 'Failed to analyze image. Please try again.';
-    try {
-      if (err?.message && err.message.startsWith('{')) {
-        const parsed = JSON.parse(err.message);
-        message = parsed?.error?.message || message;
-      } else if (err?.message) {
-        message = err.message;
-      }
-    } catch {
-      message = err?.message || message;
-    }
-    res.status(500).json({ error: message });
+    const isAuth = isApiKeyAuthError(err);
+    const message = isAuth
+      ? 'Invalid or missing Gemini API key on the server. Please check Settings > Secrets.'
+      : extractReadableError(err, 'Failed to analyze image. Please try again.');
+    res.status(isAuth ? 401 : 500).json({ status: 'error', error: message, message });
   }
+});
+
+// Return JSON 404 for unknown /api/* routes before SPA / Vite fallbacks
+app.all('/api/*', (_req, res) => {
+  res.status(404).json({
+    status: 'error',
+    error: 'API endpoint not found.',
+    message: 'API endpoint not found.',
+  });
 });
 
 // Vite middleware in dev or static serving in prod
