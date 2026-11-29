@@ -1,8 +1,9 @@
-const CACHE_NAME = 'translator-cache-v2';
+const CACHE_NAME = 'translator-cache-v3';
 const PRECACHE_URLS = [
   '/',
   '/index.html',
   '/manifest.webmanifest',
+  '/logo.png',
   '/icon-192.png',
   '/icon-512.png',
   '/apple-touch-icon.png'

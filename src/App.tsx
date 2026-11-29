@@ -1113,7 +1113,11 @@ export default function App() {
               navigate('/');
             }}
           >
-            A文
+            <img
+              src="/logo.png"
+              alt="Language Translator Logo"
+              className="w-10 h-10 rounded-xl object-cover shadow-sm"
+            />
           </a>
           <div className="brand">
             <strong>Language Translator</strong>
