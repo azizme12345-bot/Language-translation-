@@ -13,7 +13,6 @@ import {
   FileText,
   Image as ImageIcon,
   Languages,
-  Mail,
   Menu,
   Mic,
   Moon,
@@ -24,10 +23,13 @@ import {
   X,
 } from 'lucide-react';
 import {
-  INFO_PAGE_CONTENT,
   PageContentData,
   TOOL_PAGE_CONTENT,
 } from './pageContent';
+import About from './components/About';
+import Contact from './components/Contact';
+import PrivacyPolicy from './components/PrivacyPolicy';
+import Terms from './components/Terms';
 
 const LANGUAGE_SPEECH_MAP: Record<string, string> = {
   English: 'en-US',
@@ -50,8 +52,8 @@ const POPULAR_LANGUAGES = [
 ];
 
 const MODEL_OPTIONS = [
-  { label: 'Gemini Flash Lite — fast', id: 'gemini-2.5-flash-lite' },
   { label: 'Gemini Flash — balanced', id: 'gemini-2.5-flash' },
+  { label: 'Gemini Flash Lite — fast', id: 'gemini-2.5-flash-lite' },
   { label: 'Gemini 3 Flash — advanced', id: 'gemini-3-flash-preview' },
 ];
 
@@ -231,8 +233,14 @@ function apiUrl(path: string): string {
 
 async function parseSafeJson(res: Response): Promise<any> {
   const contentType = (res.headers.get('content-type') || '').toLowerCase();
-  if (!contentType.includes('application/json')) {
-    await res.text().catch(() => '');
+  const rawText = await res.text().catch(() => '');
+  const trimmed = rawText.trim();
+  const looksLikeJson =
+    contentType.includes('application/json') ||
+    trimmed.startsWith('{') ||
+    trimmed.startsWith('[');
+
+  if (!looksLikeJson) {
     if (res.status === 404) {
       throw new Error('API server endpoint not reached (404). Please check server deployment.');
     }
@@ -242,7 +250,7 @@ async function parseSafeJson(res: Response): Promise<any> {
   }
 
   try {
-    return await res.json();
+    return JSON.parse(trimmed);
   } catch {
     throw new Error(
       `API server returned invalid JSON (${res.status}). Please check server deployment.`
@@ -277,10 +285,6 @@ export default function App() {
   });
 
   const [openFaqIndex, setOpenFaqIndex] = useState<number | null>(null);
-  const [contactTopic, setContactTopic] = useState('Bug Report');
-  const [contactDevice, setContactDevice] = useState('');
-  const [contactMessage, setContactMessage] = useState('');
-  const [contactNotice, setContactNotice] = useState('');
 
   const sourceTextareaRef = useRef<HTMLTextAreaElement>(null);
   const imageFileInputRef = useRef<HTMLInputElement>(null);
@@ -368,36 +372,42 @@ export default function App() {
     window.addEventListener('popstate', handlePopState);
 
     const path = currentRoute;
-    const descEl = document.querySelector('meta[name="description"]');
-    const ogTitleEl = document.querySelector('meta[property="og:title"]');
-    const ogDescEl = document.querySelector('meta[property="og:description"]');
+    const isDedicatedInfoRoute =
+      path === '/about' ||
+      path === '/contact' ||
+      path === '/privacy-policy' ||
+      path === '/terms';
 
-    let pageMeta: PageContentData = TOOL_PAGE_CONTENT['/'];
+    if (!isDedicatedInfoRoute) {
+      const descEl = document.querySelector('meta[name="description"]');
+      const ogTitleEl = document.querySelector('meta[property="og:title"]');
+      const ogDescEl = document.querySelector('meta[property="og:description"]');
 
-    if (path === '/urdu-to-english' || path.includes('urdu-to-english')) {
-      setFromLang('Urdu');
-      setToLang('English');
-      pageMeta = TOOL_PAGE_CONTENT['/urdu-to-english'];
-    } else if (path === '/arabic-to-urdu' || path.includes('arabic-to-urdu')) {
-      setFromLang('Arabic');
-      setToLang('Urdu');
-      pageMeta = TOOL_PAGE_CONTENT['/arabic-to-urdu'];
-    } else if (path === '/english-to-urdu' || path.includes('english-to-urdu')) {
-      setFromLang('English');
-      setToLang('Urdu');
-      pageMeta = TOOL_PAGE_CONTENT['/'];
-    } else if (path === '/about' || path === '/contact' || path === '/privacy-policy' || path === '/terms') {
-      pageMeta = INFO_PAGE_CONTENT[path];
-    } else {
-      setFromLang('English');
-      setToLang('Urdu');
-      pageMeta = TOOL_PAGE_CONTENT['/'];
+      let pageMeta: PageContentData = TOOL_PAGE_CONTENT['/'];
+
+      if (path === '/urdu-to-english' || path.includes('urdu-to-english')) {
+        setFromLang('Urdu');
+        setToLang('English');
+        pageMeta = TOOL_PAGE_CONTENT['/urdu-to-english'];
+      } else if (path === '/arabic-to-urdu' || path.includes('arabic-to-urdu')) {
+        setFromLang('Arabic');
+        setToLang('Urdu');
+        pageMeta = TOOL_PAGE_CONTENT['/arabic-to-urdu'];
+      } else if (path === '/english-to-urdu' || path.includes('english-to-urdu')) {
+        setFromLang('English');
+        setToLang('Urdu');
+        pageMeta = TOOL_PAGE_CONTENT['/'];
+      } else {
+        setFromLang('English');
+        setToLang('Urdu');
+        pageMeta = TOOL_PAGE_CONTENT['/'];
+      }
+
+      document.title = pageMeta.metaTitle;
+      if (descEl) descEl.setAttribute('content', pageMeta.metaDescription);
+      if (ogTitleEl) ogTitleEl.setAttribute('content', pageMeta.metaTitle);
+      if (ogDescEl) ogDescEl.setAttribute('content', pageMeta.metaDescription);
     }
-
-    document.title = pageMeta.metaTitle;
-    if (descEl) descEl.setAttribute('content', pageMeta.metaDescription);
-    if (ogTitleEl) ogTitleEl.setAttribute('content', pageMeta.metaTitle);
-    if (ogDescEl) ogDescEl.setAttribute('content', pageMeta.metaDescription);
 
     return () => window.removeEventListener('popstate', handlePopState);
   }, [currentRoute]);
@@ -668,7 +678,7 @@ export default function App() {
     setStatusText(`Translating from ${fromLang} to ${toLang}…`);
 
     try {
-      const selectedModel = MODEL_OPTIONS[selectedModelIndex]?.id || 'gemini-2.5-flash-lite';
+      const selectedModel = MODEL_OPTIONS[selectedModelIndex]?.id || 'gemini-2.5-flash';
       const res = await fetch(apiUrl('/api/translate'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -717,7 +727,7 @@ export default function App() {
         setStatusText('Analyzing image and translating text with Gemini Vision…');
         setIsTranslating(true);
 
-        const selectedModel = MODEL_OPTIONS[selectedModelIndex]?.id || 'gemini-2.5-flash-lite';
+        const selectedModel = MODEL_OPTIONS[selectedModelIndex]?.id || 'gemini-2.5-flash';
         const res = await fetch(apiUrl('/api/analyze-image'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -1011,11 +1021,6 @@ export default function App() {
   };
 
   const t = UI_COPY[appLanguage] || UI_COPY.English;
-  const isInfoPage =
-    currentRoute === '/about' ||
-    currentRoute === '/contact' ||
-    currentRoute === '/privacy-policy' ||
-    currentRoute === '/terms';
 
   const activeToolRoute: '/' | '/urdu-to-english' | '/arabic-to-urdu' =
     currentRoute === '/urdu-to-english'
@@ -1024,29 +1029,13 @@ export default function App() {
         ? '/arabic-to-urdu'
         : '/';
 
-  const activePageContent: PageContentData = isInfoPage
-    ? INFO_PAGE_CONTENT[currentRoute as '/about' | '/contact' | '/privacy-policy' | '/terms']
-    : TOOL_PAGE_CONTENT[activeToolRoute];
+  const activePageContent: PageContentData = TOOL_PAGE_CONTENT[activeToolRoute];
 
   const toolHeadingText =
     activeToolRoute === '/' ? t.workspaceTitle : activePageContent.title;
 
   const isPlaceholderResult = !resultText || resultText === DEFAULT_RESULT_PLACEHOLDER;
   const displayedResultText = isPlaceholderResult ? t.resultPlaceholder : resultText;
-
-  const handleContactSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!contactMessage.trim()) {
-      setContactNotice('Please enter your question or feedback before opening your email client.');
-      return;
-    }
-    const subject = encodeURIComponent(`[Language Translator] ${contactTopic}`);
-    const body = encodeURIComponent(
-      `Topic: ${contactTopic}\nDevice / Browser: ${contactDevice.trim() || 'Not specified'}\n\nMessage:\n${contactMessage.trim()}`
-    );
-    window.location.href = `mailto:Azizme12345@gmail.com?subject=${subject}&body=${body}`;
-    setContactNotice('Prepared your support email for Azizme12345@gmail.com in your default mail app.');
-  };
 
   const renderGuideStack = (content: PageContentData, showIntroCard: boolean) => (
     <div className="guide-stack">
@@ -1215,89 +1204,17 @@ export default function App() {
         </header>
 
         <main className="app-main">
-          {isInfoPage ? (
-            <div className="info-wrap">
-              <div className="info-hero">
-                <h1>{activePageContent.title}</h1>
-                <p>{activePageContent.intro}</p>
-              </div>
-
-              <div className="guide-stack">
-                {currentRoute === '/contact' && (
-                  <section className="contact-box" aria-label="Direct email and message composer">
-                    <h2>Send Us a Message</h2>
-                    <p className="contact-email-row">
-                      Direct support email:{' '}
-                      <a href="mailto:Azizme12345@gmail.com" className="info-link">
-                        Azizme12345@gmail.com
-                      </a>
-                    </p>
-                    <form className="contact-form" onSubmit={handleContactSubmit}>
-                      <div className="contact-row">
-                        <div className="contact-field">
-                          <label htmlFor="contactTopic">Topic</label>
-                          <select
-                            id="contactTopic"
-                            value={contactTopic}
-                            onChange={(e) => setContactTopic(e.target.value)}
-                          >
-                            <option>Bug Report</option>
-                            <option>Translation Feedback</option>
-                            <option>Feature Request</option>
-                            <option>Privacy or Terms Question</option>
-                          </select>
-                        </div>
-                        <div className="contact-field">
-                          <label htmlFor="contactDevice">Device &amp; Browser (optional)</label>
-                          <input
-                            id="contactDevice"
-                            type="text"
-                            placeholder="e.g. Android Chrome, iPhone Safari"
-                            value={contactDevice}
-                            onChange={(e) => setContactDevice(e.target.value)}
-                          />
-                        </div>
-                      </div>
-                      <div className="contact-field">
-                        <label htmlFor="contactMessage">Message</label>
-                        <textarea
-                          id="contactMessage"
-                          placeholder="Describe your question, feedback, or the feature you were using…"
-                          value={contactMessage}
-                          onChange={(e) => setContactMessage(e.target.value)}
-                        />
-                      </div>
-                      <div>
-                        <button type="submit" className="contact-submit">
-                          <Mail size={16} strokeWidth={2} />
-                          <span>Compose Support Email</span>
-                        </button>
-                      </div>
-                      {contactNotice && (
-                        <div className="status" role="status">
-                          {contactNotice}
-                        </div>
-                      )}
-                    </form>
-                  </section>
-                )}
-
-                {renderGuideStack(activePageContent, false)}
-              </div>
-
-              <p className="back-home-row">
-                <a
-                  href="/"
-                  className="info-link"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    navigate('/');
-                  }}
-                >
-                  ← Back to Translator
-                </a>
-              </p>
-            </div>
+          {currentRoute === '/about' ? (
+            <About
+              onBackToTranslator={() => navigate('/')}
+              onNavigateContact={() => navigate('/contact')}
+            />
+          ) : currentRoute === '/contact' ? (
+            <Contact onBackToTranslator={() => navigate('/')} />
+          ) : currentRoute === '/privacy-policy' ? (
+            <PrivacyPolicy onBackToTranslator={() => navigate('/')} />
+          ) : currentRoute === '/terms' ? (
+            <Terms onBackToTranslator={() => navigate('/')} />
           ) : (
             <div className="translator-wrap" id="translator">
               <div className="workspace-head">

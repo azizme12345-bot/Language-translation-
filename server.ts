@@ -1,5 +1,6 @@
 import express from 'express';
 import dotenv from 'dotenv';
+import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
@@ -13,14 +14,15 @@ const app = express();
 const PORT = (process.env.PORT && process.env.PORT !== '8080') ? Number(process.env.PORT) : 3000;
 
 const ALLOWED_MODELS = [
-  'gemini-2.5-flash-lite',
   'gemini-2.5-flash',
+  'gemini-2.5-flash-lite',
   'gemini-3-flash-preview',
 ] as const;
 
-const DEFAULT_MODEL = 'gemini-2.5-flash-lite';
+const DEFAULT_MODEL = 'gemini-2.5-flash';
 const TRANSCRIBE_MODEL = 'gemini-2.5-flash';
 const TTS_MODEL = 'gemini-2.5-flash-preview-tts';
+const SERVERLESS_API_TIMEOUT_MS = 7500;
 
 const STATIC_ALLOWED_ORIGINS = new Set<string>([
   'https://language-translation.azizme12345.workers.dev',
@@ -133,21 +135,36 @@ app.use('/api', (req, res, next) => {
 // Middleware to parse JSON payloads (allow up to 25MB for audio and 15MB image uploads)
 app.use(express.json({ limit: '25mb' }));
 
+function normalizeSecretKey(val?: string): string {
+  if (!val) return '';
+  let cleaned = val.replace(/[\r\n]/g, '').trim().replace(/^["']|["']$/g, '').trim();
+  if (cleaned.startsWith('GEMINI_API_KEY=')) {
+    cleaned = cleaned.slice('GEMINI_API_KEY='.length).trim().replace(/^["']|["']$/g, '').trim();
+  } else if (cleaned.startsWith('API_KEY=')) {
+    cleaned = cleaned.slice('API_KEY='.length).trim().replace(/^["']|["']$/g, '').trim();
+  }
+  return cleaned;
+}
+
 function isPlaceholderKey(val?: string): boolean {
-  if (!val) return true;
-  const trimmed = val.trim().replace(/^["']|["']$/g, '');
-  return !trimmed || trimmed === 'MY_GEMINI_API_KEY' || trimmed === 'YOUR_GEMINI_API_KEY';
+  const trimmed = normalizeSecretKey(val);
+  return (
+    !trimmed ||
+    trimmed === 'MY_GEMINI_API_KEY' ||
+    trimmed === 'YOUR_GEMINI_API_KEY' ||
+    trimmed === 'YOUR_API_KEY'
+  );
 }
 
 function getConfiguredApiKeys(): string[] {
   const keys: string[] = [];
-  const envGemini = process.env.GEMINI_API_KEY?.trim()?.replace(/^["']|["']$/g, '');
-  const envApi = process.env.API_KEY?.trim()?.replace(/^["']|["']$/g, '');
+  const envGemini = normalizeSecretKey(process.env.GEMINI_API_KEY);
+  const envApi = normalizeSecretKey(process.env.API_KEY);
 
-  if (!isPlaceholderKey(envGemini) && envGemini) {
+  if (!isPlaceholderKey(envGemini)) {
     keys.push(envGemini);
   }
-  if (!isPlaceholderKey(envApi) && envApi && envApi !== envGemini) {
+  if (!isPlaceholderKey(envApi) && envApi !== envGemini) {
     keys.push(envApi);
   }
   return keys;
@@ -230,11 +247,18 @@ function createGeminiClient(apiKey: string): GoogleGenAI {
   });
 }
 
+function isMissingKeyError(err: any): boolean {
+  const msg = String(err?.message || err || '');
+  return msg.includes('GEMINI_API_KEY is not configured');
+}
+
 // Execute with primary and secondary server env keys if configured
 async function executeWithEnvKeyFallback<T>(fn: (ai: GoogleGenAI) => Promise<T>): Promise<T> {
   const keys = getConfiguredApiKeys();
   if (keys.length === 0) {
-    throw new Error('GEMINI_API_KEY is not configured. Please add a valid Gemini API key in Settings > Secrets.');
+    throw new Error(
+      'GEMINI_API_KEY is not configured on the server. Please set GEMINI_API_KEY in Vercel Environment Variables or Settings > Secrets.'
+    );
   }
 
   let lastErr: any;
@@ -274,7 +298,7 @@ function callModelWithTimeout(
   model: string,
   contents: any,
   config: any,
-  timeoutMs = 20000
+  timeoutMs = SERVERLESS_API_TIMEOUT_MS
 ) {
   return new Promise<any>((resolve, reject) => {
     let finished = false;
@@ -308,16 +332,17 @@ function callModelWithTimeout(
   });
 }
 
-// Generate content with resilient fallback across valid Gemini models
+// Generate content with resilient fallback across valid Gemini models within total timeout budget (< 8s)
 async function generateWithFallback(
   ai: GoogleGenAI,
   preferredModel: string,
   params: { contents: any; config?: any },
-  timeoutMs = 15000
+  totalBudgetMs = SERVERLESS_API_TIMEOUT_MS
 ) {
   const baseCandidates = [
     preferredModel,
-    ...ALLOWED_MODELS,
+    'gemini-2.5-flash',
+    'gemini-2.5-flash-lite',
   ];
 
   const uniqueModels = Array.from(new Set(baseCandidates.filter(Boolean)));
@@ -329,16 +354,26 @@ async function generateWithFallback(
     return aDeg - bDeg;
   });
 
+  const deadline = Date.now() + Math.min(totalBudgetMs, SERVERLESS_API_TIMEOUT_MS);
   let lastError: any = null;
 
-  for (const model of uniqueModels) {
+  for (let i = 0; i < uniqueModels.length; i += 1) {
+    const model = uniqueModels[i];
+    const remainingMs = deadline - Date.now();
+    if (remainingMs < 600) {
+      break;
+    }
+
+    const hasNext = i < uniqueModels.length - 1;
+    const perAttemptTimeout = hasNext ? Math.min(4800, remainingMs) : remainingMs;
+
     try {
       const response = await callModelWithTimeout(
         ai,
         model,
         params.contents,
         params.config,
-        timeoutMs
+        perAttemptTimeout
       );
       if (response && response.text) {
         return response;
@@ -363,7 +398,7 @@ async function generateWithFallback(
     }
   }
 
-  throw lastError || new Error('All translation models are currently busy. Please try again shortly.');
+  throw lastError || new Error('Translation service timed out or is temporarily busy. Please try again.');
 }
 
 // Health check endpoint
@@ -401,13 +436,18 @@ Rules:
 2. Maintain the original tone, format, paragraph breaks, and punctuation accurately.`;
 
     const response = await executeWithEnvKeyFallback((ai) =>
-      generateWithFallback(ai, selectedModel, {
-        contents: text.trim(),
-        config: {
-          systemInstruction,
-          temperature: 0.0,
+      generateWithFallback(
+        ai,
+        selectedModel,
+        {
+          contents: text.trim(),
+          config: {
+            systemInstruction,
+            temperature: 0.0,
+          },
         },
-      })
+        SERVERLESS_API_TIMEOUT_MS
+      )
     );
 
     const responseText = response.text ? response.text.trim() : '';
@@ -431,9 +471,12 @@ Rules:
   } catch (err: any) {
     console.error('Translation error:', err);
     const isAuth = isApiKeyAuthError(err);
+    const isMissing = isMissingKeyError(err);
     const message = isAuth
-      ? 'Invalid or missing Gemini API key on the server. Please check Settings > Secrets.'
-      : extractReadableError(err, 'Failed to translate text. Please try again.');
+      ? 'Invalid Gemini API key on the server. Please verify GEMINI_API_KEY in your environment variables.'
+      : isMissing
+        ? err.message
+        : extractReadableError(err, 'Failed to translate text. Please try again.');
     res.status(isAuth ? 401 : 500).json({ status: 'error', error: message, message });
   }
 });
@@ -489,7 +532,7 @@ Rules:
             temperature: 0.0,
           },
         },
-        25000
+        SERVERLESS_API_TIMEOUT_MS
       )
     );
 
@@ -498,9 +541,12 @@ Rules:
   } catch (err: any) {
     console.error('Transcription error:', err);
     const isAuth = isApiKeyAuthError(err);
+    const isMissing = isMissingKeyError(err);
     const message = isAuth
-      ? 'Invalid or missing Gemini API key on the server. Please check Settings > Secrets.'
-      : extractReadableError(err, 'Failed to transcribe audio. Please try speaking again.');
+      ? 'Invalid Gemini API key on the server. Please verify GEMINI_API_KEY in your environment variables.'
+      : isMissing
+        ? err.message
+        : extractReadableError(err, 'Failed to transcribe audio. Please try speaking again.');
     res.status(isAuth ? 401 : 500).json({ status: 'error', error: message, message });
   }
 });
@@ -535,7 +581,7 @@ app.post('/api/tts', async (req, res) => {
             },
           },
         },
-        20000
+        SERVERLESS_API_TIMEOUT_MS
       )
     );
 
@@ -556,9 +602,12 @@ app.post('/api/tts', async (req, res) => {
   } catch (err: any) {
     console.error('TTS endpoint error:', err);
     const isAuth = isApiKeyAuthError(err);
+    const isMissing = isMissingKeyError(err);
     const message = isAuth
-      ? 'Invalid or missing Gemini API key on the server. Please check Settings > Secrets.'
-      : extractReadableError(err, 'TTS generation failed');
+      ? 'Invalid Gemini API key on the server. Please verify GEMINI_API_KEY in your environment variables.'
+      : isMissing
+        ? err.message
+        : extractReadableError(err, 'TTS generation failed');
     res.status(isAuth ? 401 : 500).json({ status: 'error', error: message, message });
   }
 });
@@ -620,7 +669,7 @@ Return a valid JSON object matching this schema:
             responseMimeType: 'application/json',
           },
         },
-        25000
+        SERVERLESS_API_TIMEOUT_MS
       )
     );
 
@@ -646,9 +695,12 @@ Return a valid JSON object matching this schema:
   } catch (err: any) {
     console.error('Image analysis error:', err);
     const isAuth = isApiKeyAuthError(err);
+    const isMissing = isMissingKeyError(err);
     const message = isAuth
-      ? 'Invalid or missing Gemini API key on the server. Please check Settings > Secrets.'
-      : extractReadableError(err, 'Failed to analyze image. Please try again.');
+      ? 'Invalid Gemini API key on the server. Please verify GEMINI_API_KEY in your environment variables.'
+      : isMissing
+        ? err.message
+        : extractReadableError(err, 'Failed to analyze image. Please try again.');
     res.status(isAuth ? 401 : 500).json({ status: 'error', error: message, message });
   }
 });
@@ -662,23 +714,55 @@ app.all('/api/*', (_req, res) => {
   });
 });
 
-// Vite middleware in dev or static serving in prod
+// Global Express JSON error middleware (catches body-parser / unexpected middleware errors cleanly)
+app.use((err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+  console.error('Express error:', err);
+  if (res.headersSent) return;
+  const status =
+    typeof err?.status === 'number'
+      ? err.status
+      : typeof err?.statusCode === 'number'
+        ? err.statusCode
+        : 500;
+  const message = extractReadableError(err, 'Internal server error.');
+  res.status(status).json({
+    status: 'error',
+    error: message,
+    message,
+  });
+});
+
+// Vite middleware in dev or static serving in prod (never run on Vercel serverless)
 async function startServer() {
+  if (process.env.VERCEL) {
+    return;
+  }
+
   if (process.env.NODE_ENV === 'production') {
-    app.use(express.static(path.join(__dirname, 'dist')));
-    app.get('*', (_req, res) => {
-      res.sendFile(path.join(__dirname, 'dist', 'index.html'));
-    });
+    const distDir = path.join(__dirname, 'dist');
+    const distIndex = path.join(distDir, 'index.html');
+    if (fs.existsSync(distDir) && fs.existsSync(distIndex)) {
+      app.use(express.static(distDir));
+      app.get('*', (_req, res) => {
+        res.sendFile(distIndex);
+      });
+    } else {
+      console.warn('Static dist/index.html not found; serving API routes only.');
+    }
   } else {
-    const { createServer } = await import('vite');
-    const vite = await createServer({
-      server: {
-        middlewareMode: true,
-        hmr: process.env.DISABLE_HMR !== 'true',
-      },
-      appType: 'spa',
-    });
-    app.use(vite.middlewares);
+    try {
+      const { createServer } = await import('vite');
+      const vite = await createServer({
+        server: {
+          middlewareMode: true,
+          hmr: process.env.DISABLE_HMR !== 'true',
+        },
+        appType: 'spa',
+      });
+      app.use(vite.middlewares);
+    } catch (err) {
+      console.warn('Vite dev middleware unavailable:', err);
+    }
   }
 
   function listen(p: number) {
