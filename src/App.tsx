@@ -52,9 +52,10 @@ const POPULAR_LANGUAGES = [
 ];
 
 const MODEL_OPTIONS = [
-  { label: 'Gemini Flash — balanced', id: 'gemini-2.5-flash' },
-  { label: 'Gemini Flash Lite — fast', id: 'gemini-2.5-flash-lite' },
-  { label: 'Gemini 3 Flash — advanced', id: 'gemini-3-flash-preview' },
+  { label: 'Gemini 3.5 Flash — latest', id: 'gemini-3.5-flash' },
+  { label: 'Gemini 4 Flash — balanced', id: 'gemini-4-hydrogen' },
+  { label: 'Gemini 2.5 Flash — balanced', id: 'gemini-2.5-flash' },
+  { label: 'Gemini 2.5 Flash Lite — fast', id: 'gemini-2.5-flash-lite' },
 ];
 
 const RTL_LANGUAGES = new Set(['Urdu', 'Arabic']);
@@ -678,7 +679,7 @@ export default function App() {
     setStatusText(`Translating from ${fromLang} to ${toLang}…`);
 
     try {
-      const selectedModel = MODEL_OPTIONS[selectedModelIndex]?.id || 'gemini-2.5-flash';
+      const selectedModel = MODEL_OPTIONS[selectedModelIndex]?.id || 'gemini-3.5-flash';
       const res = await fetch(apiUrl('/api/translate'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -727,7 +728,7 @@ export default function App() {
         setStatusText('Analyzing image and translating text with Gemini Vision…');
         setIsTranslating(true);
 
-        const selectedModel = MODEL_OPTIONS[selectedModelIndex]?.id || 'gemini-2.5-flash';
+        const selectedModel = MODEL_OPTIONS[selectedModelIndex]?.id || 'gemini-3.5-flash';
         const res = await fetch(apiUrl('/api/analyze-image'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },

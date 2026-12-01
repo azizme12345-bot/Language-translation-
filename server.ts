@@ -14,14 +14,16 @@ const app = express();
 const PORT = (process.env.PORT && process.env.PORT !== '8080') ? Number(process.env.PORT) : 3000;
 
 const ALLOWED_MODELS = [
+  'gemini-3.5-flash',
+  'gemini-4-hydrogen',
   'gemini-2.5-flash',
   'gemini-2.5-flash-lite',
   'gemini-3-flash-preview',
 ] as const;
 
-const DEFAULT_MODEL = 'gemini-2.5-flash';
-const TRANSCRIBE_MODEL = 'gemini-2.5-flash';
-const TTS_MODEL = 'gemini-2.5-flash-preview-tts';
+const DEFAULT_MODEL = 'gemini-3.5-flash';
+const TRANSCRIBE_MODEL = 'gemini-3.5-flash';
+const TTS_MODEL = 'gemini-3.5-flash';
 const SERVERLESS_API_TIMEOUT_MS = 7500;
 
 const STATIC_ALLOWED_ORIGINS = new Set<string>([
@@ -97,7 +99,11 @@ function getClientIp(req: express.Request): string {
   if (typeof forwarded === 'string' && forwarded.trim()) {
     return forwarded.split(',')[0].trim();
   }
-  return req.ip || req.socket.remoteAddress || 'unknown';
+  const realIp = req.headers['x-real-ip'];
+  if (typeof realIp === 'string' && realIp.trim()) {
+    return realIp.trim();
+  }
+  return req.socket?.remoteAddress || 'unknown';
 }
 
 app.use('/api', (req, res, next) => {
@@ -156,10 +162,24 @@ function isPlaceholderKey(val?: string): boolean {
   );
 }
 
+let hasLoggedKeyStatus = false;
+
 function getConfiguredApiKeys(): string[] {
   const keys: string[] = [];
-  const envGemini = normalizeSecretKey(process.env.GEMINI_API_KEY);
-  const envApi = normalizeSecretKey(process.env.API_KEY);
+  const rawGemini = process.env.GEMINI_API_KEY;
+  const rawApi = process.env.API_KEY;
+  const envGemini = normalizeSecretKey(rawGemini);
+  const envApi = normalizeSecretKey(rawApi);
+
+  if (!hasLoggedKeyStatus) {
+    hasLoggedKeyStatus = true;
+    console.log('[Server Env] GEMINI_API_KEY check:', {
+      defined: typeof rawGemini === 'string' && rawGemini.length > 0,
+      hasValidPrefix: envGemini.startsWith('AIza'),
+      length: envGemini.length,
+      fallbackApiKeyDefined: typeof rawApi === 'string' && rawApi.length > 0,
+    });
+  }
 
   if (!isPlaceholderKey(envGemini)) {
     keys.push(envGemini);
@@ -341,6 +361,8 @@ async function generateWithFallback(
 ) {
   const baseCandidates = [
     preferredModel,
+    'gemini-3.5-flash',
+    'gemini-4-hydrogen',
     'gemini-2.5-flash',
     'gemini-2.5-flash-lite',
   ];
@@ -411,6 +433,11 @@ app.get('/api/health', (_req, res) => {
 
 // Translation endpoint
 app.post('/api/translate', async (req, res) => {
+  if (!process.env.GEMINI_API_KEY || !process.env.GEMINI_API_KEY.trim()) {
+    console.error('API Key missing');
+    return res.status(500).json({ error: 'API Key is not configured' });
+  }
+
   try {
     const { text, from, to, model } = req.body;
 
@@ -483,6 +510,11 @@ Rules:
 
 // Audio speech transcription endpoint
 app.post('/api/transcribe', async (req, res) => {
+  if (!process.env.GEMINI_API_KEY || !process.env.GEMINI_API_KEY.trim()) {
+    console.error('API Key missing');
+    return res.status(500).json({ error: 'API Key is not configured' });
+  }
+
   try {
     const { audioBase64, mimeType, lang } = req.body;
 
@@ -551,8 +583,13 @@ Rules:
   }
 });
 
-// Text-to-speech endpoint (Gemini 2.5 Flash Preview TTS with WAV header wrapping)
+// Text-to-speech endpoint (uses gemini-3.5-flash with dedicated TTS fallback and WAV normalization)
 app.post('/api/tts', async (req, res) => {
+  if (!process.env.GEMINI_API_KEY || !process.env.GEMINI_API_KEY.trim()) {
+    console.error('API Key missing');
+    return res.status(500).json({ error: 'API Key is not configured' });
+  }
+
   try {
     const { text } = req.body;
 
@@ -562,28 +599,56 @@ app.post('/api/tts', async (req, res) => {
     }
 
     const cleanText = text.trim();
+    const ttsCandidates = Array.from(
+      new Set([TTS_MODEL, 'gemini-3.8-flash-lite-tts', 'gemini-2.5-flash-preview-tts'])
+    ).sort((a, b) => (isModelDegraded(`tts:${a}`) ? 1 : 0) - (isModelDegraded(`tts:${b}`) ? 1 : 0));
 
-    const response = await executeWithEnvKeyFallback((ai) =>
-      callModelWithTimeout(
-        ai,
-        TTS_MODEL,
-        [
-          {
-            role: 'user',
-            parts: [{ text: cleanText }],
-          },
-        ],
-        {
-          responseModalities: ['AUDIO'],
-          speechConfig: {
-            voiceConfig: {
-              prebuiltVoiceConfig: { voiceName: 'Kore' },
+    const response = await executeWithEnvKeyFallback(async (ai) => {
+      const deadline = Date.now() + SERVERLESS_API_TIMEOUT_MS;
+      let lastError: any = null;
+
+      for (let i = 0; i < ttsCandidates.length; i += 1) {
+        const model = ttsCandidates[i];
+        const remainingMs = deadline - Date.now();
+        if (remainingMs < 600) break;
+
+        const hasNext = i < ttsCandidates.length - 1;
+        const attemptTimeout = hasNext ? Math.min(4500, remainingMs) : remainingMs;
+
+        try {
+          const result = await callModelWithTimeout(
+            ai,
+            model,
+            [
+              {
+                role: 'user',
+                parts: [{ text: cleanText }],
+              },
+            ],
+            {
+              responseModalities: ['AUDIO'],
+              speechConfig: {
+                voiceConfig: {
+                  prebuiltVoiceConfig: { voiceName: 'Kore' },
+                },
+              },
             },
-          },
-        },
-        SERVERLESS_API_TIMEOUT_MS
-      )
-    );
+            attemptTimeout
+          );
+          if (result?.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data) {
+            return result;
+          }
+        } catch (err: any) {
+          lastError = err;
+          if (isApiKeyAuthError(err)) {
+            throw err;
+          }
+          markModelDegraded(`tts:${model}`);
+        }
+      }
+
+      throw lastError || new Error('No audio generated by TTS model.');
+    });
 
     const inlineData = response.candidates?.[0]?.content?.parts?.[0]?.inlineData;
     const rawAudio = inlineData?.data;
@@ -594,7 +659,8 @@ app.post('/api/tts', async (req, res) => {
     }
 
     const returnedMime = (inlineData?.mimeType || '').toLowerCase();
-    const audioBase64 = returnedMime.includes('wav')
+    const isAlreadyWav = returnedMime.includes('wav') || rawAudio.startsWith('UklGR');
+    const audioBase64 = isAlreadyWav
       ? rawAudio
       : pcmToWavBase64(rawAudio, 24000);
 
@@ -614,6 +680,11 @@ app.post('/api/tts', async (req, res) => {
 
 // Image analysis & OCR endpoint
 app.post('/api/analyze-image', async (req, res) => {
+  if (!process.env.GEMINI_API_KEY || !process.env.GEMINI_API_KEY.trim()) {
+    console.error('API Key missing');
+    return res.status(500).json({ error: 'API Key is not configured' });
+  }
+
   try {
     const { imageBase64, mimeType, from, to, model } = req.body;
 
