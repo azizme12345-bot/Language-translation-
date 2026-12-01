@@ -24,7 +24,7 @@ const ALLOWED_MODELS = [
 const DEFAULT_MODEL = 'gemini-3.5-flash';
 const TRANSCRIBE_MODEL = 'gemini-3.5-flash';
 const TTS_MODEL = 'gemini-3.5-flash';
-const SERVERLESS_API_TIMEOUT_MS = 7500;
+const SERVERLESS_API_TIMEOUT_MS = 8500;
 
 const STATIC_ALLOWED_ORIGINS = new Set<string>([
   'https://language-translation.azizme12345.workers.dev',
@@ -138,6 +138,21 @@ app.use('/api', (req, res, next) => {
   return next();
 });
 
+// Handle Vercel pre-parsed req.body safely so express.json does not re-read a drained stream
+app.use((req, _res, next) => {
+  if (typeof req.body === 'string' && req.body.trim()) {
+    try {
+      req.body = JSON.parse(req.body);
+      (req as any)._body = true;
+    } catch {
+      // let express.json handle or reject invalid JSON
+    }
+  } else if (req.body && typeof req.body === 'object' && !Buffer.isBuffer(req.body)) {
+    (req as any)._body = true;
+  }
+  next();
+});
+
 // Middleware to parse JSON payloads (allow up to 25MB for audio and 15MB image uploads)
 app.use(express.json({ limit: '25mb' }));
 
@@ -148,6 +163,8 @@ function normalizeSecretKey(val?: string): string {
     cleaned = cleaned.slice('GEMINI_API_KEY='.length).trim().replace(/^["']|["']$/g, '').trim();
   } else if (cleaned.startsWith('API_KEY=')) {
     cleaned = cleaned.slice('API_KEY='.length).trim().replace(/^["']|["']$/g, '').trim();
+  } else if (/^Bearer\s+/i.test(cleaned)) {
+    cleaned = cleaned.replace(/^Bearer\s+/i, '').trim();
   }
   return cleaned;
 }
@@ -357,11 +374,13 @@ async function generateWithFallback(
   ai: GoogleGenAI,
   preferredModel: string,
   params: { contents: any; config?: any },
-  totalBudgetMs = SERVERLESS_API_TIMEOUT_MS
+  totalBudgetMs = SERVERLESS_API_TIMEOUT_MS,
+  extraFallbacks: string[] = []
 ) {
   const baseCandidates = [
     preferredModel,
     'gemini-3.5-flash',
+    ...extraFallbacks,
     'gemini-4-hydrogen',
     'gemini-2.5-flash',
     'gemini-2.5-flash-lite',
@@ -500,7 +519,7 @@ Rules:
     const isAuth = isApiKeyAuthError(err);
     const isMissing = isMissingKeyError(err);
     const message = isAuth
-      ? 'Invalid Gemini API key on the server. Please verify GEMINI_API_KEY in your environment variables.'
+      ? 'Invalid Gemini API key on the server. Please check or select a valid GEMINI_API_KEY in Settings > Secrets (or Vercel Environment Variables).'
       : isMissing
         ? err.message
         : extractReadableError(err, 'Failed to translate text. Please try again.');
@@ -564,7 +583,8 @@ Rules:
             temperature: 0.0,
           },
         },
-        SERVERLESS_API_TIMEOUT_MS
+        SERVERLESS_API_TIMEOUT_MS,
+        ['gemini-3.5-transcribe']
       )
     );
 
@@ -575,7 +595,7 @@ Rules:
     const isAuth = isApiKeyAuthError(err);
     const isMissing = isMissingKeyError(err);
     const message = isAuth
-      ? 'Invalid Gemini API key on the server. Please verify GEMINI_API_KEY in your environment variables.'
+      ? 'Invalid Gemini API key on the server. Please check or select a valid GEMINI_API_KEY in Settings > Secrets (or Vercel Environment Variables).'
       : isMissing
         ? err.message
         : extractReadableError(err, 'Failed to transcribe audio. Please try speaking again.');
@@ -613,7 +633,7 @@ app.post('/api/tts', async (req, res) => {
         if (remainingMs < 600) break;
 
         const hasNext = i < ttsCandidates.length - 1;
-        const attemptTimeout = hasNext ? Math.min(4500, remainingMs) : remainingMs;
+        const attemptTimeout = hasNext ? Math.min(6000, remainingMs) : remainingMs;
 
         try {
           const result = await callModelWithTimeout(
@@ -670,7 +690,7 @@ app.post('/api/tts', async (req, res) => {
     const isAuth = isApiKeyAuthError(err);
     const isMissing = isMissingKeyError(err);
     const message = isAuth
-      ? 'Invalid Gemini API key on the server. Please verify GEMINI_API_KEY in your environment variables.'
+      ? 'Invalid Gemini API key on the server. Please check or select a valid GEMINI_API_KEY in Settings > Secrets (or Vercel Environment Variables).'
       : isMissing
         ? err.message
         : extractReadableError(err, 'TTS generation failed');
@@ -768,7 +788,7 @@ Return a valid JSON object matching this schema:
     const isAuth = isApiKeyAuthError(err);
     const isMissing = isMissingKeyError(err);
     const message = isAuth
-      ? 'Invalid Gemini API key on the server. Please verify GEMINI_API_KEY in your environment variables.'
+      ? 'Invalid Gemini API key on the server. Please check or select a valid GEMINI_API_KEY in Settings > Secrets (or Vercel Environment Variables).'
       : isMissing
         ? err.message
         : extractReadableError(err, 'Failed to analyze image. Please try again.');
@@ -822,7 +842,8 @@ async function startServer() {
     }
   } else {
     try {
-      const { createServer } = await import('vite');
+      const vitePkg = 'vite';
+      const { createServer } = await import(vitePkg);
       const vite = await createServer({
         server: {
           middlewareMode: true,
