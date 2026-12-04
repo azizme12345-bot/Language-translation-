@@ -114,61 +114,6 @@ function saveCachedTranslation(
     // ignore localStorage write errors
   }
 }
-const TRANSLATION_CACHE_STORAGE_KEY = 'translationCache';
-const TRANSLATION_CACHE_MAX_ENTRIES = 2000;
-const TRANSLATION_DEBOUNCE_MS = 800;
-
-function readTranslationCache(): Record<string, string> {
-  try {
-    const raw = localStorage.getItem(TRANSLATION_CACHE_STORAGE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw);
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      return parsed as Record<string, string>;
-    }
-  } catch {
-    // ignore localStorage read errors
-  }
-  return {};
-}
-
-function getCachedTranslation(sourceLang: string, targetLang: string, text: string): string | null {
-  const trimmed = text.trim();
-  if (!trimmed) return null;
-  const key = `${sourceLang}|${targetLang}|${trimmed}`;
-  const cache = readTranslationCache();
-  const value = cache[key];
-  return typeof value === 'string' && value.length > 0 ? value : null;
-}
-
-function saveCachedTranslation(
-  sourceLang: string,
-  targetLang: string,
-  text: string,
-  translation: string
-): void {
-  const trimmed = text.trim();
-  if (!trimmed || !translation) return;
-  const key = `${sourceLang}|${targetLang}|${trimmed}`;
-  try {
-    const cache = readTranslationCache();
-    if (key in cache) {
-      delete cache[key];
-    }
-    cache[key] = translation;
-    const keys = Object.keys(cache);
-    if (keys.length > TRANSLATION_CACHE_MAX_ENTRIES) {
-      const overflow = keys.length - TRANSLATION_CACHE_MAX_ENTRIES;
-      for (let i = 0; i < overflow; i += 1) {
-        delete cache[keys[i]];
-      }
-    }
-    localStorage.setItem(TRANSLATION_CACHE_STORAGE_KEY, JSON.stringify(cache));
-  } catch {
-    // ignore localStorage write errors
-  }
-}
-
 const RTL_LANGUAGES = new Set(['Urdu', 'Arabic']);
 
 function getTextDirection(lang: string): 'rtl' | 'ltr' {
