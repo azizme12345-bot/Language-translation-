@@ -714,7 +714,7 @@ export default function App() {
         const reader = new FileReader();
         reader.onload = async () => {
           const controller = new AbortController();
-          const timeoutId = window.setTimeout(() => controller.abort(), 15000);
+          const timeoutId = window.setTimeout(() => controller.abort(), 30000);
           try {
             const base64Audio = reader.result as string;
             const res = await fetch(apiUrl('/api/transcribe'), {
@@ -912,7 +912,7 @@ export default function App() {
     const timeoutId = window.setTimeout(() => {
       timedOut = true;
       controller.abort();
-    }, 15000);
+    }, 30000);
 
     try {
       const res = await fetch(apiUrl('/api/translate'), {
@@ -1011,7 +1011,7 @@ export default function App() {
 
     reader.onload = async () => {
       const controller = new AbortController();
-      const timeoutId = window.setTimeout(() => controller.abort(), 15000);
+      const timeoutId = window.setTimeout(() => controller.abort(), 30000);
       try {
         const base64Data = reader.result as string;
         setStatusText('Analyzing image and translating text with Gemini Vision…');
@@ -1082,7 +1082,9 @@ export default function App() {
       }
       const reader = new FileReader();
       reader.onload = () => {
-        setSourceText(reader.result as string);
+        const textContent = (reader.result as string) || '';
+        setSourceText(textContent);
+        committedSpeechRef.current = textContent.trim();
         setStatusText(`Loaded text file: ${file.name}. Click Translate / Analyze.`);
       };
       reader.onerror = () => {
@@ -1124,7 +1126,7 @@ export default function App() {
 
     const timeoutId = window.setTimeout(() => {
       controller.abort();
-    }, 12000);
+    }, 25000);
 
     try {
       const res = await fetch(apiUrl('/api/tts'), {
@@ -1234,26 +1236,44 @@ export default function App() {
     }
   };
 
+  const copyWithTextareaFallback = (text: string): boolean => {
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.setAttribute('readonly', '');
+    textarea.className = 'sr-only';
+    document.body.appendChild(textarea);
+    textarea.focus();
+    textarea.select();
+    textarea.setSelectionRange(0, text.length);
+    let copied = false;
+    try {
+      copied = document.execCommand('copy');
+    } catch {
+      copied = false;
+    }
+    document.body.removeChild(textarea);
+    return copied;
+  };
+
   const handleCopy = async () => {
     if (!resultText || resultText === DEFAULT_RESULT_PLACEHOLDER) {
       setStatusText('No translation to copy.');
       return;
     }
 
-    try {
-      if (navigator.clipboard && navigator.clipboard.writeText) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      try {
         await navigator.clipboard.writeText(resultText);
         setStatusText('Copied result.');
-      } else {
-        const textarea = document.createElement('textarea');
-        textarea.value = resultText;
-        document.body.appendChild(textarea);
-        textarea.select();
-        document.execCommand('copy');
-        document.body.removeChild(textarea);
-        setStatusText('Copied result.');
+        return;
+      } catch {
+        // Fallback for iframes or browsers denying Clipboard API writeText
       }
-    } catch {
+    }
+
+    if (copyWithTextareaFallback(resultText)) {
+      setStatusText('Copied result.');
+    } else {
       setStatusText('Select and copy the result manually.');
     }
   };
@@ -1271,18 +1291,29 @@ export default function App() {
           text: resultText,
         });
         setStatusText('Shared successfully.');
+        return;
       } catch (err: any) {
         if (err.name !== 'AbortError') {
           setStatusText('Sharing failed or cancelled.');
         }
+        return;
       }
-    } else {
+    }
+
+    if (navigator.clipboard && navigator.clipboard.writeText) {
       try {
         await navigator.clipboard.writeText(resultText);
         setStatusText('Sharing is not supported; result copied to clipboard.');
+        return;
       } catch {
-        setStatusText('Sharing is not supported in this browser.');
+        // Fallback below
       }
+    }
+
+    if (copyWithTextareaFallback(resultText)) {
+      setStatusText('Sharing is not supported; result copied to clipboard.');
+    } else {
+      setStatusText('Sharing is not supported in this browser.');
     }
   };
 

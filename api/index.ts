@@ -6,26 +6,23 @@ dotenv.config();
 
 const app = express();
 
-const PRIMARY_TEXT_MODELS = [
-  'gemini-2.5-flash',
-  'gemini-2.0-flash',
-] as const;
-
 const FALLBACK_TEXT_MODELS = [
   'gemini-3.1-flash-lite',
   'gemini-3.5-flash-lite',
   'gemini-3.5-flash',
+  'gemini-4-hydrogen',
   'gemini-3.1-flash',
   'gemini-3-flash-preview',
 ] as const;
 
+const TRANSCRIBE_PREFERRED_MODEL = 'gemini-3.5-transcribe';
+
 const TTS_CANDIDATE_MODELS = [
-  'gemini-2.5-flash-preview-tts',
-  'gemini-2.5-flash',
-  'gemini-3.5-flash',
+  'gemini-3.8-flash-lite-tts',
+  'gemini-3.8-flash-tts',
 ] as const;
 
-const DEFAULT_MODEL = 'gemini-2.5-flash';
+const DEFAULT_MODEL = 'gemini-3.1-flash-lite';
 const PER_MODEL_TIMEOUT_MS = 25000;
 const ALL_MODELS_BUSY_MESSAGE = 'Google server abhi busy hai, thodi der baad try karein';
 const LIVE_MODELS_CACHE_TTL_MS = 5 * 60 * 1000;
@@ -220,7 +217,7 @@ function ensureGeminiApiKey(res: express.Response): string | null {
   return key;
 }
 
-function buildCandidateModelChain(requestedChain: unknown): string[] {
+function buildCandidateModelChain(requestedChain: unknown, extraFirstModels: string[] = []): string[] {
   const cleaned: string[] = [];
   const addModel = (m: unknown) => {
     if (typeof m === 'string') {
@@ -231,7 +228,7 @@ function buildCandidateModelChain(requestedChain: unknown): string[] {
     }
   };
 
-  for (const m of PRIMARY_TEXT_MODELS) {
+  for (const m of extraFirstModels) {
     addModel(m);
   }
   if (Array.isArray(requestedChain)) {
@@ -304,6 +301,18 @@ function pcmToWavBase64(pcmBase64: string, sampleRate = 24000): string {
 function createGeminiClient(apiKey: string): GoogleGenAI {
   return new GoogleGenAI({
     apiKey,
+    httpOptions: {
+      headers: {
+        'User-Agent': 'aistudio-build',
+      },
+    },
+  });
+}
+
+function createGeminiTtsClient(apiKey: string): GoogleGenAI {
+  return new GoogleGenAI({
+    apiKey,
+    apiVersion: 'v1beta',
     httpOptions: {
       headers: {
         'User-Agent': 'aistudio-build',
@@ -388,9 +397,10 @@ async function generateWithFallback(
   ai: GoogleGenAI,
   requestedChain: unknown,
   params: { contents: any; config?: any },
-  routeName = '/api/translate'
+  routeName = '/api/translate',
+  extraFirstModels: string[] = []
 ): Promise<{ response: any; model: string; durationMs: number }> {
-  const candidateChain = buildCandidateModelChain(requestedChain);
+  const candidateChain = buildCandidateModelChain(requestedChain, extraFirstModels);
   const liveModels = await getLiveAvailableModels(ai);
 
   const validatedModels: string[] = [];
@@ -407,11 +417,17 @@ async function generateWithFallback(
   for (const model of modelsToTry) {
     const attemptStart = Date.now();
     try {
+      let modelConfig = params.config;
+      if (modelConfig && model.startsWith('gemini-4-') && 'temperature' in modelConfig) {
+        const { temperature: _omitTemp, ...restConfig } = modelConfig;
+        modelConfig = restConfig;
+      }
+
       const response = await callModelWithTimeout(
         ai,
         model,
         params.contents,
-        params.config,
+        modelConfig,
         PER_MODEL_TIMEOUT_MS
       );
       const durationMs = Date.now() - attemptStart;
@@ -601,7 +617,8 @@ Rules:
           temperature: 0.0,
         },
       },
-      '/api/transcribe'
+      '/api/transcribe',
+      [TRANSCRIBE_PREFERRED_MODEL]
     );
 
     const transcript = result.response?.text ? result.response.text.trim() : '';
@@ -641,8 +658,8 @@ app.post('/api/tts', async (req, res) => {
     }
 
     const cleanText = text.trim();
-    const ai = createGeminiClient(apiKey);
-    const liveModels = await getLiveAvailableModels(ai);
+    const ttsAi = createGeminiTtsClient(apiKey);
+    const liveModels = await getLiveAvailableModels(ttsAi);
 
     const filteredTts = TTS_CANDIDATE_MODELS.filter((m) => !liveModels || liveModels.has(m));
     const ttsCandidates = filteredTts.length > 0 ? filteredTts : [...TTS_CANDIDATE_MODELS];
@@ -651,9 +668,10 @@ app.post('/api/tts', async (req, res) => {
     let lastError: any = null;
 
     for (const model of ttsCandidates) {
+      const attemptStart = Date.now();
       try {
         const result = await callModelWithTimeout(
-          ai,
+          ttsAi,
           model,
           [
             {
@@ -672,12 +690,13 @@ app.post('/api/tts', async (req, res) => {
           PER_MODEL_TIMEOUT_MS
         );
         if (result?.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data) {
+          console.log(`[/api/tts] Success with model "${model}" in ${Date.now() - attemptStart}ms`);
           response = result;
           break;
         }
       } catch (err: any) {
         lastError = err;
-        console.error(`[/api/tts] Model "${model}" failed:`, err?.message || err);
+        console.error(`[/api/tts] Model "${model}" failed after ${Date.now() - attemptStart}ms:`, err?.message || err);
         if (isApiKeyAuthError(err)) {
           throw err;
         }
