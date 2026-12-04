@@ -51,12 +51,123 @@ const POPULAR_LANGUAGES = [
   { name: 'Spanish', code: 'ES' },
 ];
 
-const MODEL_OPTIONS = [
-  { label: 'Gemini 3.5 Flash — latest', id: 'gemini-3.5-flash' },
-  { label: 'Gemini 4 Flash — balanced', id: 'gemini-4-hydrogen' },
-  { label: 'Gemini 2.5 Flash — balanced', id: 'gemini-2.5-flash' },
-  { label: 'Gemini 2.5 Flash Lite — fast', id: 'gemini-2.5-flash-lite' },
+const DEFAULT_MODEL_CHAIN = [
+  'gemini-3.1-flash-lite',
+  'gemini-3.5-flash-lite',
+  'gemini-3.5-flash',
+  'gemini-3.1-flash',
+  'gemini-3-flash-preview',
 ];
+
+const MODEL_CHAIN_STORAGE_KEY = 'translator_model_chain';
+const TRANSLATION_CACHE_STORAGE_KEY = 'translationCache';
+const TRANSLATION_CACHE_MAX_ENTRIES = 2000;
+const TRANSLATION_DEBOUNCE_MS = 800;
+
+function readTranslationCache(): Record<string, string> {
+  try {
+    const raw = localStorage.getItem(TRANSLATION_CACHE_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed as Record<string, string>;
+    }
+  } catch {
+    // ignore localStorage read errors
+  }
+  return {};
+}
+
+function getCachedTranslation(sourceLang: string, targetLang: string, text: string): string | null {
+  const trimmed = text.trim();
+  if (!trimmed) return null;
+  const key = `${sourceLang}|${targetLang}|${trimmed}`;
+  const cache = readTranslationCache();
+  const value = cache[key];
+  return typeof value === 'string' && value.length > 0 ? value : null;
+}
+
+function saveCachedTranslation(
+  sourceLang: string,
+  targetLang: string,
+  text: string,
+  translation: string
+): void {
+  const trimmed = text.trim();
+  if (!trimmed || !translation) return;
+  const key = `${sourceLang}|${targetLang}|${trimmed}`;
+  try {
+    const cache = readTranslationCache();
+    if (key in cache) {
+      delete cache[key];
+    }
+    cache[key] = translation;
+    const keys = Object.keys(cache);
+    if (keys.length > TRANSLATION_CACHE_MAX_ENTRIES) {
+      const overflow = keys.length - TRANSLATION_CACHE_MAX_ENTRIES;
+      for (let i = 0; i < overflow; i += 1) {
+        delete cache[keys[i]];
+      }
+    }
+    localStorage.setItem(TRANSLATION_CACHE_STORAGE_KEY, JSON.stringify(cache));
+  } catch {
+    // ignore localStorage write errors
+  }
+}
+const TRANSLATION_CACHE_STORAGE_KEY = 'translationCache';
+const TRANSLATION_CACHE_MAX_ENTRIES = 2000;
+const TRANSLATION_DEBOUNCE_MS = 800;
+
+function readTranslationCache(): Record<string, string> {
+  try {
+    const raw = localStorage.getItem(TRANSLATION_CACHE_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed as Record<string, string>;
+    }
+  } catch {
+    // ignore localStorage read errors
+  }
+  return {};
+}
+
+function getCachedTranslation(sourceLang: string, targetLang: string, text: string): string | null {
+  const trimmed = text.trim();
+  if (!trimmed) return null;
+  const key = `${sourceLang}|${targetLang}|${trimmed}`;
+  const cache = readTranslationCache();
+  const value = cache[key];
+  return typeof value === 'string' && value.length > 0 ? value : null;
+}
+
+function saveCachedTranslation(
+  sourceLang: string,
+  targetLang: string,
+  text: string,
+  translation: string
+): void {
+  const trimmed = text.trim();
+  if (!trimmed || !translation) return;
+  const key = `${sourceLang}|${targetLang}|${trimmed}`;
+  try {
+    const cache = readTranslationCache();
+    if (key in cache) {
+      delete cache[key];
+    }
+    cache[key] = translation;
+    const keys = Object.keys(cache);
+    if (keys.length > TRANSLATION_CACHE_MAX_ENTRIES) {
+      const overflow = keys.length - TRANSLATION_CACHE_MAX_ENTRIES;
+      for (let i = 0; i < overflow; i += 1) {
+        delete cache[keys[i]];
+      }
+    }
+    localStorage.setItem(TRANSLATION_CACHE_STORAGE_KEY, JSON.stringify(cache));
+  } catch {
+    // ignore localStorage write errors
+  }
+}
 
 const RTL_LANGUAGES = new Set(['Urdu', 'Arabic']);
 
@@ -275,7 +386,27 @@ export default function App() {
       return 'English';
     }
   });
-  const [selectedModelIndex, setSelectedModelIndex] = useState(0);
+  const [modelChain, setModelChain] = useState<string[]>(() => {
+    try {
+      const saved = localStorage.getItem(MODEL_CHAIN_STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          const valid = parsed
+            .filter((item): item is string => typeof item === 'string')
+            .map((s) => s.trim())
+            .filter(Boolean);
+          if (valid.length > 0) return valid;
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return [...DEFAULT_MODEL_CHAIN];
+  });
+  const [draftModelChain, setDraftModelChain] = useState<string[]>(modelChain);
+  const [newModelInput, setNewModelInput] = useState('');
+  const [modelSaveNote, setModelSaveNote] = useState('');
   const [isListening, setIsListening] = useState(false);
   const [isDarkMode, setIsDarkMode] = useState(() => {
     try {
@@ -300,8 +431,29 @@ export default function App() {
   const currentAudioRef = useRef<HTMLAudioElement | null>(null);
   const ttsAbortRef = useRef<AbortController | null>(null);
   const isGeneratingTtsRef = useRef<boolean>(false);
+  const isRequestingMicRef = useRef<boolean>(false);
   const isTranslatingRef = useRef<boolean>(false);
+  const userStoppedMicRef = useRef<boolean>(false);
+  const speechDisabledRef = useRef<boolean>(false);
+  const committedSpeechRef = useRef<string>('');
+  const translateDebounceRef = useRef<number | null>(null);
+  const translateAbortRef = useRef<AbortController | null>(null);
+  const fromLangRef = useRef<string>(fromLang);
+  const toLangRef = useRef<string>(toLang);
+  const modelChainRef = useRef<string[]>(modelChain);
   const [currentRoute, setCurrentRoute] = useState(() => normalizeRoute(window.location.pathname));
+
+  useEffect(() => {
+    fromLangRef.current = fromLang;
+  }, [fromLang]);
+
+  useEffect(() => {
+    toLangRef.current = toLang;
+  }, [toLang]);
+
+  useEffect(() => {
+    modelChainRef.current = modelChain;
+  }, [modelChain]);
 
   const navigate = (path: string) => {
     const normalized = normalizeRoute(path);
@@ -339,6 +491,17 @@ export default function App() {
 
     return () => {
       window.removeEventListener('beforeinstallprompt', handleBeforeInstall);
+      userStoppedMicRef.current = true;
+      if (translateDebounceRef.current !== null) {
+        window.clearTimeout(translateDebounceRef.current);
+      }
+      if (translateAbortRef.current) {
+        try {
+          translateAbortRef.current.abort();
+        } catch {
+          // ignore
+        }
+      }
       if (recognitionRef.current) {
         try {
           recognitionRef.current.abort();
@@ -464,6 +627,16 @@ export default function App() {
   };
 
   const handleClear = () => {
+    clearTranslateDebounce();
+    if (translateAbortRef.current) {
+      try {
+        translateAbortRef.current.abort();
+      } catch {
+        // ignore
+      }
+      translateAbortRef.current = null;
+    }
+    committedSpeechRef.current = '';
     stopAudioPlayback();
     setSourceText('');
     setResultText('');
@@ -476,7 +649,9 @@ export default function App() {
         const text = await navigator.clipboard.readText();
         if (text) {
           setSourceText(text);
+          committedSpeechRef.current = text.trim();
           setStatusText('Pasted from clipboard.');
+          scheduleDebouncedTranslate(text, fromLangRef.current, toLangRef.current);
         } else {
           setStatusText('Clipboard is empty.');
         }
@@ -489,10 +664,13 @@ export default function App() {
   };
 
   const stopMicCapture = () => {
+    userStoppedMicRef.current = true;
     setIsListening(false);
     if (recognitionRef.current) {
+      const activeRecognition = recognitionRef.current;
+      recognitionRef.current = null;
       try {
-        recognitionRef.current.stop();
+        activeRecognition.stop();
       } catch {
         // ignore
       }
@@ -514,6 +692,11 @@ export default function App() {
       return;
     }
 
+    // Prevent overlapping permission prompts on rapid double-clicks
+    if (isRequestingMicRef.current) {
+      return;
+    }
+
     // Stop any active audio playback so Mic and Listen never overlap
     stopAudioPlayback();
 
@@ -522,18 +705,26 @@ export default function App() {
       return;
     }
 
+    if (typeof MediaRecorder === 'undefined') {
+      setStatusText('Audio recording (MediaRecorder) is not supported in this browser.');
+      return;
+    }
+
+    isRequestingMicRef.current = true;
+    userStoppedMicRef.current = false;
+    speechDisabledRef.current = false;
+    committedSpeechRef.current = sourceText.trim();
+
     try {
       setStatusText('Requesting microphone permission…');
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       audioStreamRef.current = stream;
 
       let mimeType = 'audio/webm';
-      if (typeof MediaRecorder !== 'undefined') {
-        if (MediaRecorder.isTypeSupported('audio/webm')) mimeType = 'audio/webm';
-        else if (MediaRecorder.isTypeSupported('audio/mp4')) mimeType = 'audio/mp4';
-        else if (MediaRecorder.isTypeSupported('audio/ogg')) mimeType = 'audio/ogg';
-        else mimeType = '';
-      }
+      if (MediaRecorder.isTypeSupported('audio/webm')) mimeType = 'audio/webm';
+      else if (MediaRecorder.isTypeSupported('audio/mp4')) mimeType = 'audio/mp4';
+      else if (MediaRecorder.isTypeSupported('audio/ogg')) mimeType = 'audio/ogg';
+      else mimeType = '';
 
       const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
       mediaRecorderRef.current = recorder;
@@ -566,8 +757,10 @@ export default function App() {
           return;
         }
 
-        const audioBlob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
-        if (audioBlob.size < 800) {
+        const rawMime = recorder.mimeType || mimeType || 'audio/webm';
+        const cleanMime = rawMime.split(';')[0].trim() || 'audio/webm';
+        const audioBlob = new Blob(chunks, { type: cleanMime });
+        if (audioBlob.size < 400) {
           setStatusText('Recording was too brief. Please click Mic and speak again.');
           return;
         }
@@ -575,6 +768,8 @@ export default function App() {
         setStatusText('Transcribing audio with Gemini AI…');
         const reader = new FileReader();
         reader.onload = async () => {
+          const controller = new AbortController();
+          const timeoutId = window.setTimeout(() => controller.abort(), 15000);
           try {
             const base64Audio = reader.result as string;
             const res = await fetch(apiUrl('/api/transcribe'), {
@@ -582,9 +777,11 @@ export default function App() {
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
                 audioBase64: base64Audio,
-                mimeType: recorder.mimeType || 'audio/webm',
-                lang: fromLang,
+                mimeType: cleanMime,
+                lang: fromLangRef.current,
+                modelChain: modelChainRef.current,
               }),
+              signal: controller.signal,
             });
 
             const data = await parseSafeJson(res);
@@ -593,14 +790,26 @@ export default function App() {
             }
             const recognized = data.transcript || data.translatedText || '';
             if (recognized && recognized.trim()) {
-              setSourceText((prev) => (prev ? prev + ' ' + recognized.trim() : recognized.trim()));
-              setStatusText(`Recognized: "${recognized.trim()}"`);
+              const cleaned = recognized.trim();
+              const nextSource = committedSpeechRef.current
+                ? `${committedSpeechRef.current} ${cleaned}`
+                : cleaned;
+              committedSpeechRef.current = nextSource;
+              setSourceText(nextSource);
+              setStatusText(`Recognized: "${cleaned}"`);
+              scheduleDebouncedTranslate(nextSource, fromLangRef.current, toLangRef.current);
             } else {
               setStatusText('No clear speech detected. Please speak into your microphone.');
             }
           } catch (err: any) {
             console.error('Audio transcription error:', err);
-            setStatusText('Audio transcription error: ' + (err?.message || 'Failed'));
+            const message =
+              err?.name === 'AbortError'
+                ? 'Transcription timed out. Please try again.'
+                : err?.message || 'Failed to transcribe audio.';
+            setStatusText('Audio transcription error: ' + message);
+          } finally {
+            window.clearTimeout(timeoutId);
           }
         };
         reader.onerror = () => {
@@ -613,7 +822,7 @@ export default function App() {
       setIsListening(true);
       setStatusText(`Listening in ${fromLang}… Speak now. Click "Mic" again when finished.`);
 
-      // Also attempt live SpeechRecognition if available, but do not let its errors interrupt MediaRecorder
+      // Start Web Speech API once with continuous + interimResults; only restart on end if user has not stopped
       const SpeechRecognition =
         (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
 
@@ -622,25 +831,67 @@ export default function App() {
           const recognition = new SpeechRecognition();
           recognitionRef.current = recognition;
           recognition.lang = LANGUAGE_SPEECH_MAP[fromLang] || 'en-US';
-          recognition.continuous = false;
-          recognition.interimResults = false;
+          recognition.continuous = true;
+          recognition.interimResults = true;
 
           recognition.onresult = (event: any) => {
-            const transcript = event.results?.[0]?.[0]?.transcript;
-            if (transcript && transcript.trim()) {
-              hasLiveSpeechRef.current = true;
-              setSourceText((prev) => (prev ? prev + ' ' + transcript.trim() : transcript.trim()));
-              setStatusText(`Captured: "${transcript.trim()}"`);
-              setIsListening(false);
-              if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
-                mediaRecorderRef.current.stop();
+            let finalSegment = '';
+            let interimSegment = '';
+            const startIndex = typeof event.resultIndex === 'number' ? event.resultIndex : 0;
+
+            for (let i = startIndex; i < event.results.length; i += 1) {
+              const res = event.results[i];
+              const transcriptPiece = res?.[0]?.transcript || '';
+              if (res?.isFinal) {
+                finalSegment += transcriptPiece;
+              } else {
+                interimSegment += transcriptPiece;
               }
+            }
+
+            if (finalSegment.trim()) {
+              hasLiveSpeechRef.current = true;
+              const finalText = finalSegment.trim();
+              const updatedCommitted = committedSpeechRef.current
+                ? `${committedSpeechRef.current} ${finalText}`
+                : finalText;
+              committedSpeechRef.current = updatedCommitted;
+              setSourceText(updatedCommitted);
+              setStatusText(`Captured: "${finalText}"`);
+              scheduleDebouncedTranslate(updatedCommitted, fromLangRef.current, toLangRef.current);
+            } else if (interimSegment.trim()) {
+              hasLiveSpeechRef.current = true;
+              clearTranslateDebounce();
+              const previewText = committedSpeechRef.current
+                ? `${committedSpeechRef.current} ${interimSegment.trim()}`
+                : interimSegment.trim();
+              setSourceText(previewText);
             }
           };
 
-          recognition.onerror = () => {
-            // Silently allow MediaRecorder + Gemini to handle transcription
-            console.debug('Browser speech recognition unavailable in iframe, using Gemini audio recorder.');
+          recognition.onerror = (event: any) => {
+            const errType = event?.error || '';
+            if (errType === 'no-speech' || errType === 'aborted') {
+              return;
+            }
+            if (
+              errType === 'not-allowed' ||
+              errType === 'service-not-allowed' ||
+              errType === 'audio-capture'
+            ) {
+              speechDisabledRef.current = true;
+            }
+            console.debug('Browser speech recognition error, MediaRecorder active:', errType);
+          };
+
+          recognition.onend = () => {
+            if (!userStoppedMicRef.current && !speechDisabledRef.current && recognitionRef.current === recognition) {
+              try {
+                recognition.start();
+              } catch {
+                // ignore restart race
+              }
+            }
           };
 
           recognition.start();
@@ -649,63 +900,154 @@ export default function App() {
         }
       }
     } catch (err: any) {
+      userStoppedMicRef.current = true;
       setIsListening(false);
       if (audioStreamRef.current) {
         audioStreamRef.current.getTracks().forEach((t) => t.stop());
         audioStreamRef.current = null;
       }
       if (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError') {
-        setStatusText('Microphone permission denied. Please click the lock or camera icon in your browser address bar to allow Microphone.');
+        setStatusText('Microphone permission denied. Please allow microphone access in your browser or preview settings.');
       } else if (err.name === 'NotFoundError' || err.name === 'DevicesNotFoundError') {
         setStatusText('No microphone device found on this system.');
       } else {
         setStatusText('Microphone error: ' + (err?.message || 'Check microphone settings.'));
       }
+    } finally {
+      isRequestingMicRef.current = false;
     }
   };
 
+  const clearTranslateDebounce = () => {
+    if (translateDebounceRef.current !== null) {
+      window.clearTimeout(translateDebounceRef.current);
+      translateDebounceRef.current = null;
+    }
+  };
 
+  const performTranslation = async (
+    textToTranslate: string,
+    sourceLang: string,
+    targetLang: string
+  ) => {
+    const trimmed = textToTranslate.trim();
+    if (!trimmed) {
+      return;
+    }
+
+    if (sourceLang.toLowerCase() === targetLang.toLowerCase()) {
+      setResultText(trimmed);
+      setStatusText('Translation complete.');
+      return;
+    }
+
+    const cached = getCachedTranslation(sourceLang, targetLang, trimmed);
+    if (cached) {
+      setResultText(cached);
+      setStatusText('Translation complete (cached).');
+      return;
+    }
+
+    if (translateAbortRef.current) {
+      try {
+        translateAbortRef.current.abort();
+      } catch {
+        // ignore
+      }
+    }
+
+    const controller = new AbortController();
+    translateAbortRef.current = controller;
+    let timedOut = false;
+
+    isTranslatingRef.current = true;
+    setIsTranslating(true);
+    setStatusText(`Translating from ${sourceLang} to ${targetLang}…`);
+
+    const timeoutId = window.setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, 15000);
+
+    try {
+      const res = await fetch(apiUrl('/api/translate'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text: trimmed,
+          from: sourceLang,
+          to: targetLang,
+          modelChain: modelChainRef.current,
+        }),
+        signal: controller.signal,
+      });
+
+      const data = await parseSafeJson(res);
+      if (!res.ok) {
+        throw new Error(data.error || data.message || `Translation failed (${res.status}).`);
+      }
+
+      const translation = data.translation || data.translatedText || '';
+      if (translation) {
+        saveCachedTranslation(sourceLang, targetLang, trimmed, translation);
+      }
+      setResultText(translation);
+      setStatusText(data.model ? `Translation complete (${data.model}).` : 'Translation complete.');
+    } catch (err: any) {
+      if (err?.name === 'AbortError' && !timedOut) {
+        return;
+      }
+      console.error('Translate error:', err);
+      const message =
+        err?.name === 'AbortError'
+          ? 'Translation request timed out. Please try again.'
+          : err?.message || 'Translation error occurred.';
+      setResultText(message);
+      setStatusText(message);
+    } finally {
+      window.clearTimeout(timeoutId);
+      if (translateAbortRef.current === controller) {
+        translateAbortRef.current = null;
+        isTranslatingRef.current = false;
+        setIsTranslating(false);
+      }
+    }
+  };
+
+  const scheduleDebouncedTranslate = (
+    nextText: string,
+    sourceLang: string,
+    targetLang: string
+  ) => {
+    clearTranslateDebounce();
+    if (!nextText || !nextText.trim()) {
+      return;
+    }
+    translateDebounceRef.current = window.setTimeout(() => {
+      translateDebounceRef.current = null;
+      performTranslation(nextText, sourceLang, targetLang);
+    }, TRANSLATION_DEBOUNCE_MS);
+  };
+
+  const handleSourceTextChange = (nextText: string) => {
+    setSourceText(nextText);
+    committedSpeechRef.current = nextText.trim();
+    if (!nextText.trim()) {
+      clearTranslateDebounce();
+      return;
+    }
+    scheduleDebouncedTranslate(nextText, fromLangRef.current, toLangRef.current);
+  };
 
   const handleTranslate = async () => {
-    if (isTranslatingRef.current) return;
+    clearTranslateDebounce();
 
     if (!sourceText || !sourceText.trim()) {
       setStatusText('Please enter text to translate or upload an image.');
       return;
     }
 
-    isTranslatingRef.current = true;
-    setIsTranslating(true);
-    setStatusText(`Translating from ${fromLang} to ${toLang}…`);
-
-    try {
-      const selectedModel = MODEL_OPTIONS[selectedModelIndex]?.id || 'gemini-3.5-flash';
-      const res = await fetch(apiUrl('/api/translate'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          text: sourceText,
-          from: fromLang,
-          to: toLang,
-          model: selectedModel,
-        }),
-      });
-
-      const data = await parseSafeJson(res);
-      if (!res.ok) {
-        throw new Error(data.error || data.message || 'Translation failed.');
-      }
-
-      const translation = data.translation || data.translatedText || '';
-      setResultText(translation);
-      setStatusText('Translation complete.');
-    } catch (err: any) {
-      console.error('Translate error:', err);
-      setStatusText(err.message || 'Translation error occurred.');
-    } finally {
-      isTranslatingRef.current = false;
-      setIsTranslating(false);
-    }
+    await performTranslation(sourceText, fromLang, toLang);
   };
 
   const handleProcessImage = (file: File) => {
@@ -723,12 +1065,13 @@ export default function App() {
     const reader = new FileReader();
 
     reader.onload = async () => {
+      const controller = new AbortController();
+      const timeoutId = window.setTimeout(() => controller.abort(), 15000);
       try {
         const base64Data = reader.result as string;
         setStatusText('Analyzing image and translating text with Gemini Vision…');
         setIsTranslating(true);
 
-        const selectedModel = MODEL_OPTIONS[selectedModelIndex]?.id || 'gemini-3.5-flash';
         const res = await fetch(apiUrl('/api/analyze-image'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -737,8 +1080,9 @@ export default function App() {
             mimeType: file.type,
             from: fromLang,
             to: toLang,
-            model: selectedModel,
+            modelChain,
           }),
+          signal: controller.signal,
         });
 
         const data = await parseSafeJson(res);
@@ -755,8 +1099,13 @@ export default function App() {
         setStatusText(`Processed "${file.name}": text extracted and translated.`);
       } catch (err: any) {
         console.error('Image analysis error:', err);
-        setStatusText(err.message || 'Image analysis error.');
+        const message =
+          err?.name === 'AbortError'
+            ? 'Image analysis timed out. Please try again.'
+            : err?.message || 'Image analysis error.';
+        setStatusText(message);
       } finally {
+        window.clearTimeout(timeoutId);
         setIsTranslating(false);
       }
     };
@@ -809,13 +1158,8 @@ export default function App() {
       return;
     }
 
-    // Prevent duplicate /api/tts requests on rapid double-clicks while generating audio
-    if (isGeneratingTtsRef.current) {
-      return;
-    }
-
-    // If currently playing (audio element or browser speechSynthesis), stop it cleanly
-    if (isPlayingAudio) {
+    // Allow clicking again while generating OR playing to cancel cleanly (prevents Listen button lock)
+    if (isGeneratingTtsRef.current || isPlayingAudio) {
       stopAudioPlayback();
       setStatusText('Audio playback stopped.');
       return;
@@ -832,6 +1176,10 @@ export default function App() {
     isGeneratingTtsRef.current = true;
     setIsPlayingAudio(true);
     setStatusText(`Generating voice audio in ${toLang}…`);
+
+    const timeoutId = window.setTimeout(() => {
+      controller.abort();
+    }, 12000);
 
     try {
       const res = await fetch(apiUrl('/api/tts'), {
@@ -850,11 +1198,11 @@ export default function App() {
       }
 
       if (!res.ok) {
-        throw new Error(data.error || data.message || 'TTS server error');
+        throw new Error(data.error || data.message || `TTS server error (${res.status})`);
       }
 
       if (!data.audioBase64) {
-        throw new Error('No audio returned');
+        throw new Error('No audio returned by server.');
       }
 
       isGeneratingTtsRef.current = false;
@@ -874,60 +1222,67 @@ export default function App() {
       audio.onerror = () => {
         setIsPlayingAudio(false);
         currentAudioRef.current = null;
-        setStatusText('Audio playback ended.');
+        setStatusText('Audio playback failed in browser.');
       };
 
       await audio.play();
     } catch (err: any) {
       isGeneratingTtsRef.current = false;
       if (controller.signal.aborted || err?.name === 'AbortError') {
+        setIsPlayingAudio(false);
+        setStatusText('Audio generation timed out or was cancelled.');
         return;
       }
 
+      const serverErrorMessage = err?.message || 'Could not generate speech audio.';
       console.warn('Gemini TTS error, attempting browser SpeechSynthesis fallback:', err);
+
       if ('speechSynthesis' in window) {
         try {
           window.speechSynthesis.cancel();
-          const utterance = new SpeechSynthesisUtterance(resultText);
-          const targetLangCode = LANGUAGE_SPEECH_MAP[toLang] || 'en-US';
-          utterance.lang = targetLangCode;
-          utterance.rate = 0.95;
-
           const voices = window.speechSynthesis.getVoices();
-          if (voices && voices.length > 0) {
-            const langPrefix = targetLangCode.split('-')[0].toLowerCase();
-            const matchingVoice =
-              voices.find((v) => v.lang.toLowerCase() === targetLangCode.toLowerCase()) ||
-              voices.find((v) => v.lang.toLowerCase().startsWith(langPrefix));
+          const targetLangCode = LANGUAGE_SPEECH_MAP[toLang] || 'en-US';
+          const langPrefix = targetLangCode.split('-')[0].toLowerCase();
+          const matchingVoice =
+            voices.find((v) => v.lang.toLowerCase() === targetLangCode.toLowerCase()) ||
+            voices.find((v) => v.lang.toLowerCase().startsWith(langPrefix));
+
+          // Only use browser SpeechSynthesis fallback when a matching voice or non-empty voice list exists
+          if (matchingVoice || voices.length > 0) {
+            const utterance = new SpeechSynthesisUtterance(resultText);
+            utterance.lang = targetLangCode;
+            utterance.rate = 0.95;
             if (matchingVoice) {
               utterance.voice = matchingVoice;
             }
+
+            utterance.onstart = () => {
+              setStatusText(`Playing speech in ${toLang}…`);
+            };
+
+            utterance.onend = () => {
+              setIsPlayingAudio(false);
+              setStatusText('Finished speaking.');
+            };
+
+            utterance.onerror = () => {
+              setIsPlayingAudio(false);
+              setStatusText(`Voice error: ${serverErrorMessage}`);
+            };
+
+            window.speechSynthesis.speak(utterance);
+            return;
           }
-
-          utterance.onstart = () => {
-            setStatusText(`Playing speech in ${toLang}…`);
-          };
-
-          utterance.onend = () => {
-            setIsPlayingAudio(false);
-            setStatusText('Finished speaking.');
-          };
-
-          utterance.onerror = () => {
-            setIsPlayingAudio(false);
-            setStatusText('Audio playback ended.');
-          };
-
-          window.speechSynthesis.speak(utterance);
-          return;
         } catch {
-          // ignore
+          // fall through to show readable server error
         }
       }
 
       setIsPlayingAudio(false);
-      setStatusText('Could not play speech.');
+      setStatusText(`Listen error: ${serverErrorMessage}`);
     } finally {
+      window.clearTimeout(timeoutId);
+      isGeneratingTtsRef.current = false;
       if (ttsAbortRef.current === controller) {
         ttsAbortRef.current = null;
       }
@@ -1019,6 +1374,45 @@ export default function App() {
     }
 
     setStatusText('PWA manifest and service worker are active. Use your browser menu to install this app.');
+  };
+
+  const handleMoveModel = (index: number, direction: -1 | 1) => {
+    const targetIndex = index + direction;
+    if (targetIndex < 0 || targetIndex >= draftModelChain.length) return;
+    setDraftModelChain((prev) => {
+      const next = [...prev];
+      const [moved] = next.splice(index, 1);
+      next.splice(targetIndex, 0, moved);
+      return next;
+    });
+    setModelSaveNote('');
+  };
+
+  const handleRemoveModel = (index: number) => {
+    setDraftModelChain((prev) => prev.filter((_, i) => i !== index));
+    setModelSaveNote('');
+  };
+
+  const handleAddModel = () => {
+    const trimmed = newModelInput.trim();
+    if (!trimmed) return;
+    setDraftModelChain((prev) => (prev.includes(trimmed) ? prev : [...prev, trimmed]));
+    setNewModelInput('');
+    setModelSaveNote('');
+  };
+
+  const handleSaveModelChain = () => {
+    const cleaned = draftModelChain.map((m) => m.trim()).filter(Boolean);
+    const nextChain = cleaned.length > 0 ? cleaned : [...DEFAULT_MODEL_CHAIN];
+    setDraftModelChain(nextChain);
+    setModelChain(nextChain);
+    try {
+      localStorage.setItem(MODEL_CHAIN_STORAGE_KEY, JSON.stringify(nextChain));
+    } catch {
+      // ignore
+    }
+    setModelSaveNote('Model order saved.');
+    setStatusText('Model order saved.');
   };
 
   const t = UI_COPY[appLanguage] || UI_COPY.English;
@@ -1228,7 +1622,13 @@ export default function App() {
                     id="from"
                     aria-label="Source language"
                     value={fromLang}
-                    onChange={(e) => setFromLang(e.target.value)}
+                    onChange={(e) => {
+                      const nextFrom = e.target.value;
+                      setFromLang(nextFrom);
+                      if (sourceText.trim()) {
+                        scheduleDebouncedTranslate(sourceText, nextFrom, toLang);
+                      }
+                    }}
                   >
                     <option>English</option>
                     <option>Urdu</option>
@@ -1251,7 +1651,13 @@ export default function App() {
                     id="to"
                     aria-label="Target language"
                     value={toLang}
-                    onChange={(e) => setToLang(e.target.value)}
+                    onChange={(e) => {
+                      const nextTo = e.target.value;
+                      setToLang(nextTo);
+                      if (sourceText.trim()) {
+                        scheduleDebouncedTranslate(sourceText, fromLang, nextTo);
+                      }
+                    }}
                   >
                     <option>Urdu</option>
                     <option>English</option>
@@ -1273,7 +1679,7 @@ export default function App() {
                     placeholder={t.sourcePlaceholder}
                     aria-label="Text to translate"
                     value={sourceText}
-                    onChange={(e) => setSourceText(e.target.value)}
+                    onChange={(e) => handleSourceTextChange(e.target.value)}
                   />
                   <div className="toolrow">
                     <button
@@ -1714,21 +2120,87 @@ export default function App() {
             {t.installAppBtn}
           </button>
 
-          <label className="label">{t.modelLabel}</label>
-          <div className="model-list" id="models">
-            {MODEL_OPTIONS.map((m, idx) => (
-              <button
-                key={`${m.id}-${m.label}-${idx}`}
-                type="button"
-                className={selectedModelIndex === idx ? 'active' : ''}
-                onClick={() => {
-                  setSelectedModelIndex(idx);
-                  setStatusText(`Selected model: ${m.label}`);
+          <label className="label">Model Order</label>
+          <div id="models" className="grid gap-2">
+            <ol className="m-0 grid list-none gap-2 p-0">
+              {draftModelChain.map((modelName, idx) => (
+                <li
+                  key={`${modelName}-${idx}`}
+                  className="flex items-center gap-1.5 rounded-[10px] border border-[var(--line)] px-2.5 py-1.5 text-[13.5px] text-[var(--ink)]"
+                >
+                  <span className="min-w-0 flex-1 break-all">
+                    {idx + 1}. {modelName}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label={`Move ${modelName} up`}
+                    disabled={idx === 0}
+                    onClick={() => handleMoveModel(idx, -1)}
+                    className="min-h-8 min-w-8 rounded-lg border border-[var(--line)] bg-transparent px-2 text-center text-[13px] text-[var(--ink)] disabled:opacity-40"
+                  >
+                    ↑
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Move ${modelName} down`}
+                    disabled={idx === draftModelChain.length - 1}
+                    onClick={() => handleMoveModel(idx, 1)}
+                    className="min-h-8 min-w-8 rounded-lg border border-[var(--line)] bg-transparent px-2 text-center text-[13px] text-[var(--ink)] disabled:opacity-40"
+                  >
+                    ↓
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Remove ${modelName}`}
+                    onClick={() => handleRemoveModel(idx)}
+                    className="min-h-8 min-w-8 rounded-lg border border-[var(--line)] bg-transparent px-2 text-center text-[13px] text-[var(--ink)]"
+                  >
+                    ✕
+                  </button>
+                </li>
+              ))}
+            </ol>
+
+            <div className="flex gap-1.5 pt-1">
+              <input
+                type="text"
+                id="new-model-input"
+                aria-label="New model name"
+                placeholder="Model name"
+                value={newModelInput}
+                onChange={(e) => setNewModelInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handleAddModel();
+                  }
                 }}
+                className="min-h-[44px] min-w-0 flex-1 rounded-[10px] border border-[var(--line)] bg-[var(--bg)] px-2.5 py-2 text-[13.5px] text-[var(--ink)]"
+              />
+              <button
+                type="button"
+                id="add-model-btn"
+                onClick={handleAddModel}
+                className="min-h-[44px] shrink-0 rounded-[10px] border border-[var(--line)] bg-transparent px-3 text-[13.5px] font-semibold text-[var(--ink)]"
               >
-                {m.label}
+                Add
               </button>
-            ))}
+            </div>
+
+            <button
+              type="button"
+              className="install"
+              id="save-model-order-btn"
+              onClick={handleSaveModelChain}
+            >
+              Save
+            </button>
+
+            {modelSaveNote ? (
+              <div className="text-[12.5px] text-[var(--muted)]" role="status">
+                {modelSaveNote}
+              </div>
+            ) : null}
           </div>
         </aside>
       </div>

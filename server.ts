@@ -13,18 +13,20 @@ const __dirname = path.dirname(__filename);
 const app = express();
 const PORT = (process.env.PORT && process.env.PORT !== '8080') ? Number(process.env.PORT) : 3000;
 
-const ALLOWED_MODELS = [
+const DEFAULT_MODEL_CHAIN = [
+  'gemini-3.1-flash-lite',
+  'gemini-3.5-flash-lite',
   'gemini-3.5-flash',
-  'gemini-4-hydrogen',
-  'gemini-2.5-flash',
-  'gemini-2.5-flash-lite',
+  'gemini-3.1-flash',
   'gemini-3-flash-preview',
 ] as const;
 
-const DEFAULT_MODEL = 'gemini-3.5-flash';
-const TRANSCRIBE_MODEL = 'gemini-3.5-flash';
+const DEFAULT_MODEL = 'gemini-3.1-flash-lite';
 const TTS_MODEL = 'gemini-3.5-flash';
-const SERVERLESS_API_TIMEOUT_MS = 8500;
+const SERVERLESS_API_TIMEOUT_MS = 30000;
+const PER_MODEL_TIMEOUT_MS = 25000;
+const ALL_MODELS_BUSY_MESSAGE = 'Google server abhi busy hai, thodi der baad try karein';
+const LIVE_MODELS_CACHE_TTL_MS = 5 * 60 * 1000;
 
 const STATIC_ALLOWED_ORIGINS = new Set<string>([
   'https://language-translation.azizme12345.workers.dev',
@@ -207,14 +209,31 @@ function getConfiguredApiKeys(): string[] {
   return keys;
 }
 
-function resolveAllowedModel(model: unknown): string {
-  if (typeof model === 'string') {
-    const trimmed = model.trim();
-    if ((ALLOWED_MODELS as readonly string[]).includes(trimmed)) {
-      return trimmed;
+function ensureGeminiApiKey(res: express.Response): boolean {
+  if (!process.env.GEMINI_API_KEY || !process.env.GEMINI_API_KEY.trim()) {
+    console.error('API Key missing');
+    res.status(500).json({
+      status: 'error',
+      error: 'API Key is not configured',
+      message: 'API Key is not configured',
+    });
+    return false;
+  }
+  return true;
+}
+
+function resolveModelChain(requestedChain: unknown): string[] {
+  const rawList = Array.isArray(requestedChain) ? requestedChain : [];
+  const cleaned: string[] = [];
+  for (const item of rawList) {
+    if (typeof item === 'string') {
+      const trimmed = item.replace(/^models\//, '').trim();
+      if (trimmed && !cleaned.includes(trimmed)) {
+        cleaned.push(trimmed);
+      }
     }
   }
-  return DEFAULT_MODEL;
+  return cleaned.length > 0 ? cleaned : [...DEFAULT_MODEL_CHAIN];
 }
 
 function isApiKeyAuthError(err: any): boolean {
@@ -335,7 +354,7 @@ function callModelWithTimeout(
   model: string,
   contents: any,
   config: any,
-  timeoutMs = SERVERLESS_API_TIMEOUT_MS
+  timeoutMs = PER_MODEL_TIMEOUT_MS
 ) {
   return new Promise<any>((resolve, reject) => {
     let finished = false;
@@ -369,44 +388,69 @@ function callModelWithTimeout(
   });
 }
 
-// Generate content with resilient fallback across valid Gemini models within total timeout budget (< 8s)
+let cachedLiveModels: { names: Set<string>; fetchedAt: number } | null = null;
+
+async function getLiveAvailableModels(ai: GoogleGenAI): Promise<Set<string> | null> {
+  if (cachedLiveModels && Date.now() - cachedLiveModels.fetchedAt < LIVE_MODELS_CACHE_TTL_MS) {
+    return cachedLiveModels.names;
+  }
+
+  try {
+    const names = new Set<string>();
+    const pager = await ai.models.list({ config: { pageSize: 1000 } });
+    for (const m of pager.page || []) {
+      if (m?.name) {
+        names.add(m.name.replace(/^models\//, '').trim());
+      }
+    }
+    if (pager.hasNextPage && pager.hasNextPage()) {
+      const nextPage = await pager.nextPage();
+      for (const m of nextPage || []) {
+        if (m?.name) {
+          names.add(m.name.replace(/^models\//, '').trim());
+        }
+      }
+    }
+    if (names.size > 0) {
+      cachedLiveModels = { names, fetchedAt: Date.now() };
+      console.log('[Live Models] Loaded live AI Studio models:', Array.from(names));
+      return names;
+    }
+  } catch (err: any) {
+    console.warn('[Live Models] Could not fetch live model list:', err?.message || err);
+  }
+  return null;
+}
+
+// Run models in the configured chain one by one, skipping models missing from live project list
 async function generateWithFallback(
   ai: GoogleGenAI,
-  preferredModel: string,
+  requestedChain: unknown,
   params: { contents: any; config?: any },
-  totalBudgetMs = SERVERLESS_API_TIMEOUT_MS,
-  extraFallbacks: string[] = []
-) {
-  const baseCandidates = [
-    preferredModel,
-    'gemini-3.5-flash',
-    ...extraFallbacks,
-    'gemini-4-hydrogen',
-    'gemini-2.5-flash',
-    'gemini-2.5-flash-lite',
-  ];
+  routeName = '/api/translate'
+): Promise<{ response: any; model: string; durationMs: number }> {
+  const candidateChain = resolveModelChain(requestedChain);
+  const liveModels = await getLiveAvailableModels(ai);
 
-  const uniqueModels = Array.from(new Set(baseCandidates.filter(Boolean)));
-
-  // Try healthy non-degraded models first
-  uniqueModels.sort((a, b) => {
-    const aDeg = isModelDegraded(a) ? 1 : 0;
-    const bDeg = isModelDegraded(b) ? 1 : 0;
-    return aDeg - bDeg;
-  });
-
-  const deadline = Date.now() + Math.min(totalBudgetMs, SERVERLESS_API_TIMEOUT_MS);
-  let lastError: any = null;
-
-  for (let i = 0; i < uniqueModels.length; i += 1) {
-    const model = uniqueModels[i];
-    const remainingMs = deadline - Date.now();
-    if (remainingMs < 600) {
-      break;
+  const validatedModels: string[] = [];
+  for (const modelName of candidateChain) {
+    if (liveModels && !liveModels.has(modelName)) {
+      console.warn(`[${routeName}] Skipping model "${modelName}" — does not exist in live AI Studio project model list.`);
+      continue;
     }
+    validatedModels.push(modelName);
+  }
 
-    const hasNext = i < uniqueModels.length - 1;
-    const perAttemptTimeout = hasNext ? Math.min(4800, remainingMs) : remainingMs;
+  if (validatedModels.length === 0) {
+    console.error(`[${routeName}] None of the models in chain exist in live AI Studio model list:`, candidateChain);
+    throw new Error(ALL_MODELS_BUSY_MESSAGE);
+  }
+
+  for (let i = 0; i < validatedModels.length; i += 1) {
+    const model = validatedModels[i];
+    const attemptStart = Date.now();
+    const startIso = new Date(attemptStart).toISOString();
+    console.log(`[${routeName}] Attempting model "${model}" at ${startIso}`);
 
     try {
       const response = await callModelWithTimeout(
@@ -414,13 +458,25 @@ async function generateWithFallback(
         model,
         params.contents,
         params.config,
-        perAttemptTimeout
+        PER_MODEL_TIMEOUT_MS
       );
-      if (response && response.text) {
-        return response;
+      const durationMs = Date.now() - attemptStart;
+      const responseText = typeof response?.text === 'string' ? response.text.trim() : '';
+
+      if (!responseText) {
+        console.warn(`[${routeName}] Model "${model}" returned empty text after ${durationMs}ms; moving to next model.`);
+        continue;
       }
+
+      console.log(`[${routeName}] Success with model "${model}" in ${durationMs}ms`);
+      return { response, model, durationMs };
     } catch (err: any) {
-      lastError = err;
+      const durationMs = Date.now() - attemptStart;
+      const errStatus = err?.status ?? err?.code ?? err?.statusCode ?? err?.response?.status ?? null;
+      console.error(`[${routeName}] Model "${model}" failed after ${durationMs}ms:`, {
+        status: errStatus,
+        message: err?.message || String(err),
+      });
       if (isApiKeyAuthError(err)) {
         throw err;
       }
@@ -439,7 +495,7 @@ async function generateWithFallback(
     }
   }
 
-  throw lastError || new Error('Translation service timed out or is temporarily busy. Please try again.');
+  throw new Error(ALL_MODELS_BUSY_MESSAGE);
 }
 
 // Health check endpoint
@@ -450,18 +506,16 @@ app.get('/api/health', (_req, res) => {
   });
 });
 
-// Translation endpoint
+// Translation endpoint (always registered before static/catch-all routes, always returns JSON)
 app.post('/api/translate', async (req, res) => {
-  if (!process.env.GEMINI_API_KEY || !process.env.GEMINI_API_KEY.trim()) {
-    console.error('API Key missing');
-    return res.status(500).json({ error: 'API Key is not configured' });
-  }
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  if (!ensureGeminiApiKey(res)) return;
 
   try {
-    const { text, from, to, model } = req.body;
+    const { text, from, to, modelChain, model } = req.body;
 
     if (!text || typeof text !== 'string' || !text.trim()) {
-      res.status(400).json({ status: 'error', error: 'Please enter text to translate.' });
+      res.status(400).json({ status: 'error', error: 'Please enter text to translate.', message: 'Please enter text to translate.' });
       return;
     }
 
@@ -469,11 +523,9 @@ app.post('/api/translate', async (req, res) => {
     const targetLang = typeof to === 'string' && to.trim() ? to.trim() : 'Urdu';
 
     if (sourceLang.toLowerCase() === targetLang.toLowerCase()) {
-      res.json({ status: 'success', translation: text.trim(), translatedText: text.trim() });
+      res.status(200).json({ status: 'success', translation: text.trim(), translatedText: text.trim(), model: DEFAULT_MODEL });
       return;
     }
-
-    const selectedModel = resolveAllowedModel(model);
 
     const systemInstruction = `You are a professional, accurate translator.
 Translate the text from ${sourceLang} to ${targetLang}.
@@ -481,10 +533,16 @@ Rules:
 1. Output ONLY the translated text. Do not add explanations, conversational remarks, intro/outro greetings, or surrounding quotes.
 2. Maintain the original tone, format, paragraph breaks, and punctuation accurately.`;
 
-    const response = await executeWithEnvKeyFallback((ai) =>
+    const requestedChain = Array.isArray(modelChain) && modelChain.length > 0
+      ? modelChain
+      : typeof model === 'string' && model.trim()
+        ? [model.trim(), ...DEFAULT_MODEL_CHAIN]
+        : [...DEFAULT_MODEL_CHAIN];
+
+    const result = await executeWithEnvKeyFallback((ai) =>
       generateWithFallback(
         ai,
-        selectedModel,
+        requestedChain,
         {
           contents: text.trim(),
           config: {
@@ -492,11 +550,11 @@ Rules:
             temperature: 0.0,
           },
         },
-        SERVERLESS_API_TIMEOUT_MS
+        '/api/translate'
       )
     );
 
-    const responseText = response.text ? response.text.trim() : '';
+    const responseText = result.response?.text ? result.response.text.trim() : '';
 
     let translation = responseText;
     try {
@@ -509,36 +567,45 @@ Rules:
     }
 
     if (!translation) {
-      res.status(500).json({ status: 'error', error: 'Received an empty translation from the AI model.', message: 'Received an empty translation from the AI model.' });
+      res.status(503).json({ status: 'error', error: ALL_MODELS_BUSY_MESSAGE, message: ALL_MODELS_BUSY_MESSAGE });
       return;
     }
 
-    res.json({ status: 'success', translation, translatedText: translation });
+    res.status(200).json({
+      status: 'success',
+      translation,
+      translatedText: translation,
+      model: result.model,
+      durationMs: result.durationMs,
+    });
   } catch (err: any) {
-    console.error('Translation error:', err);
+    const errorStatus = err?.status ?? err?.code ?? err?.statusCode ?? err?.response?.status ?? null;
+    console.error('[/api/translate] Failed:', {
+      status: errorStatus,
+      message: err?.message,
+    });
     const isAuth = isApiKeyAuthError(err);
     const isMissing = isMissingKeyError(err);
-    const message = isAuth
-      ? 'Invalid Gemini API key on the server. Please check or select a valid GEMINI_API_KEY in Settings > Secrets (or Vercel Environment Variables).'
-      : isMissing
-        ? err.message
-        : extractReadableError(err, 'Failed to translate text. Please try again.');
-    res.status(isAuth ? 401 : 500).json({ status: 'error', error: message, message });
+    const message = isMissing
+      ? err.message
+      : isAuth
+        ? extractReadableError(err, 'Invalid Gemini API key on the server.')
+        : ALL_MODELS_BUSY_MESSAGE;
+    const httpStatus = isAuth ? 401 : 503;
+    res.status(httpStatus).json({ status: 'error', error: message, message });
   }
 });
 
 // Audio speech transcription endpoint
 app.post('/api/transcribe', async (req, res) => {
-  if (!process.env.GEMINI_API_KEY || !process.env.GEMINI_API_KEY.trim()) {
-    console.error('API Key missing');
-    return res.status(500).json({ error: 'API Key is not configured' });
-  }
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  if (!ensureGeminiApiKey(res)) return;
 
   try {
-    const { audioBase64, mimeType, lang } = req.body;
+    const { audioBase64, mimeType, lang, modelChain } = req.body;
 
     if (!audioBase64 || typeof audioBase64 !== 'string') {
-      res.status(400).json({ status: 'error', error: 'No audio data provided.' });
+      res.status(400).json({ status: 'error', error: 'No audio data provided.', message: 'No audio data provided.' });
       return;
     }
 
@@ -550,6 +617,7 @@ app.post('/api/transcribe', async (req, res) => {
       detectedMime = parts[0].replace('data:', '') || detectedMime;
       cleanBase64 = parts[1];
     }
+    detectedMime = detectedMime.split(';')[0].trim() || 'audio/webm';
 
     const language = typeof lang === 'string' && lang.trim() ? lang.trim() : 'English';
 
@@ -571,10 +639,10 @@ Rules:
       text: promptText,
     };
 
-    const response = await executeWithEnvKeyFallback((ai) =>
+    const result = await executeWithEnvKeyFallback((ai) =>
       generateWithFallback(
         ai,
-        TRANSCRIBE_MODEL,
+        modelChain,
         {
           contents: {
             parts: [audioPart, textPart],
@@ -583,32 +651,34 @@ Rules:
             temperature: 0.0,
           },
         },
-        SERVERLESS_API_TIMEOUT_MS,
-        ['gemini-3.5-transcribe']
+        '/api/transcribe'
       )
     );
 
-    const transcript = response.text ? response.text.trim() : '';
-    res.json({ status: 'success', transcript, translatedText: transcript });
+    const transcript = result.response?.text ? result.response.text.trim() : '';
+    res.status(200).json({
+      status: 'success',
+      transcript,
+      translatedText: transcript,
+      model: result.model,
+      durationMs: result.durationMs,
+    });
   } catch (err: any) {
-    console.error('Transcription error:', err);
+    console.error('[/api/transcribe] Failed:', err);
     const isAuth = isApiKeyAuthError(err);
     const isMissing = isMissingKeyError(err);
-    const message = isAuth
-      ? 'Invalid Gemini API key on the server. Please check or select a valid GEMINI_API_KEY in Settings > Secrets (or Vercel Environment Variables).'
-      : isMissing
-        ? err.message
-        : extractReadableError(err, 'Failed to transcribe audio. Please try speaking again.');
-    res.status(isAuth ? 401 : 500).json({ status: 'error', error: message, message });
+    const message = isMissing
+      ? err.message
+      : isAuth
+        ? extractReadableError(err, 'Invalid Gemini API key on the server.')
+        : ALL_MODELS_BUSY_MESSAGE;
+    res.status(isAuth ? 401 : 503).json({ status: 'error', error: message, message });
   }
 });
 
-// Text-to-speech endpoint (uses gemini-3.5-flash with dedicated TTS fallback and WAV normalization)
+// Text-to-speech endpoint (uses gemini-3.5-flash with WAV normalization)
 app.post('/api/tts', async (req, res) => {
-  if (!process.env.GEMINI_API_KEY || !process.env.GEMINI_API_KEY.trim()) {
-    console.error('API Key missing');
-    return res.status(500).json({ error: 'API Key is not configured' });
-  }
+  if (!ensureGeminiApiKey(res)) return;
 
   try {
     const { text } = req.body;
@@ -619,9 +689,7 @@ app.post('/api/tts', async (req, res) => {
     }
 
     const cleanText = text.trim();
-    const ttsCandidates = Array.from(
-      new Set([TTS_MODEL, 'gemini-3.8-flash-lite-tts', 'gemini-2.5-flash-preview-tts'])
-    ).sort((a, b) => (isModelDegraded(`tts:${a}`) ? 1 : 0) - (isModelDegraded(`tts:${b}`) ? 1 : 0));
+    const ttsCandidates = [TTS_MODEL];
 
     const response = await executeWithEnvKeyFallback(async (ai) => {
       const deadline = Date.now() + SERVERLESS_API_TIMEOUT_MS;
@@ -632,8 +700,7 @@ app.post('/api/tts', async (req, res) => {
         const remainingMs = deadline - Date.now();
         if (remainingMs < 600) break;
 
-        const hasNext = i < ttsCandidates.length - 1;
-        const attemptTimeout = hasNext ? Math.min(6000, remainingMs) : remainingMs;
+        const attemptTimeout = Math.min(PER_MODEL_TIMEOUT_MS, remainingMs);
 
         try {
           const result = await callModelWithTimeout(
@@ -700,16 +767,14 @@ app.post('/api/tts', async (req, res) => {
 
 // Image analysis & OCR endpoint
 app.post('/api/analyze-image', async (req, res) => {
-  if (!process.env.GEMINI_API_KEY || !process.env.GEMINI_API_KEY.trim()) {
-    console.error('API Key missing');
-    return res.status(500).json({ error: 'API Key is not configured' });
-  }
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  if (!ensureGeminiApiKey(res)) return;
 
   try {
-    const { imageBase64, mimeType, from, to, model } = req.body;
+    const { imageBase64, mimeType, from, to, modelChain } = req.body;
 
     if (!imageBase64 || typeof imageBase64 !== 'string') {
-      res.status(400).json({ status: 'error', error: 'No image data provided.' });
+      res.status(400).json({ status: 'error', error: 'No image data provided.', message: 'No image data provided.' });
       return;
     }
 
@@ -722,7 +787,6 @@ app.post('/api/analyze-image', async (req, res) => {
       cleanBase64 = parts[1];
     }
 
-    const selectedModel = resolveAllowedModel(model);
     const sourceLang = typeof from === 'string' && from.trim() ? from.trim() : 'English';
     const targetLang = typeof to === 'string' && to.trim() ? to.trim() : 'Urdu';
 
@@ -748,10 +812,10 @@ Return a valid JSON object matching this schema:
       text: promptText,
     };
 
-    const response = await executeWithEnvKeyFallback((ai) =>
+    const result = await executeWithEnvKeyFallback((ai) =>
       generateWithFallback(
         ai,
-        selectedModel,
+        modelChain,
         {
           contents: {
             parts: [imagePart, textPart],
@@ -760,11 +824,11 @@ Return a valid JSON object matching this schema:
             responseMimeType: 'application/json',
           },
         },
-        SERVERLESS_API_TIMEOUT_MS
+        '/api/analyze-image'
       )
     );
 
-    const responseText = response.text ? response.text.trim() : '';
+    const responseText = result.response?.text ? result.response.text.trim() : '';
 
     let extractedText = '';
     let translatedText = '';
@@ -778,26 +842,29 @@ Return a valid JSON object matching this schema:
       translatedText = responseText;
     }
 
-    res.json({
+    res.status(200).json({
       status: 'success',
       extractedText,
       translatedText,
+      model: result.model,
+      durationMs: result.durationMs,
     });
   } catch (err: any) {
-    console.error('Image analysis error:', err);
+    console.error('[/api/analyze-image] Failed:', err);
     const isAuth = isApiKeyAuthError(err);
     const isMissing = isMissingKeyError(err);
-    const message = isAuth
-      ? 'Invalid Gemini API key on the server. Please check or select a valid GEMINI_API_KEY in Settings > Secrets (or Vercel Environment Variables).'
-      : isMissing
-        ? err.message
-        : extractReadableError(err, 'Failed to analyze image. Please try again.');
-    res.status(isAuth ? 401 : 500).json({ status: 'error', error: message, message });
+    const message = isMissing
+      ? err.message
+      : isAuth
+        ? extractReadableError(err, 'Invalid Gemini API key on the server.')
+        : ALL_MODELS_BUSY_MESSAGE;
+    res.status(isAuth ? 401 : 503).json({ status: 'error', error: message, message });
   }
 });
 
 // Return JSON 404 for unknown /api/* routes before SPA / Vite fallbacks
 app.all('/api/*', (_req, res) => {
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.status(404).json({
     status: 'error',
     error: 'API endpoint not found.',
@@ -816,6 +883,7 @@ app.use((err: any, _req: express.Request, res: express.Response, _next: express.
         ? err.statusCode
         : 500;
   const message = extractReadableError(err, 'Internal server error.');
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.status(status).json({
     status: 'error',
     error: message,
@@ -834,7 +902,16 @@ async function startServer() {
     const distIndex = path.join(distDir, 'index.html');
     if (fs.existsSync(distDir) && fs.existsSync(distIndex)) {
       app.use(express.static(distDir));
-      app.get('*', (_req, res) => {
+      app.get('*', (req, res) => {
+        if (req.path.startsWith('/api')) {
+          res.setHeader('Content-Type', 'application/json; charset=utf-8');
+          res.status(404).json({
+            status: 'error',
+            error: 'API endpoint not found.',
+            message: 'API endpoint not found.',
+          });
+          return;
+        }
         res.sendFile(distIndex);
       });
     } else {
@@ -851,7 +928,18 @@ async function startServer() {
         },
         appType: 'spa',
       });
-      app.use(vite.middlewares);
+      app.use((req, res, next) => {
+        if (req.path.startsWith('/api')) {
+          res.setHeader('Content-Type', 'application/json; charset=utf-8');
+          res.status(404).json({
+            status: 'error',
+            error: 'API endpoint not found.',
+            message: 'API endpoint not found.',
+          });
+          return;
+        }
+        return vite.middlewares(req, res, next);
+      });
     } catch (err) {
       console.warn('Vite dev middleware unavailable:', err);
     }
