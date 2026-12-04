@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'http';
-import app from '../server';
+import app from '../server.js';
 
 function sendJsonError(res: ServerResponse, statusCode: number, message: string) {
   if (res.headersSent) return;
